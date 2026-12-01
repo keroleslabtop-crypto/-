@@ -56,6 +56,7 @@ export default function AdminDashboard({
   const [stats, setStats] = useState(null);
   const [schedule, setSchedule] = useState({ opens_at: '', closes_at: '' });
   const [scheduleChapterId, setScheduleChapterId] = useState(1);
+  const [scheduleSaving, setScheduleSaving] = useState(false);
 
   const toLocalDateTime = (value) => {
     if (!value) return '';
@@ -94,23 +95,33 @@ export default function AdminDashboard({
 
   useEffect(() => {
     if (isOpen) {
+      setStatusMsg({ text: '', type: '' });
       apiRequest(`/quiz-schedule?chapter_id=${scheduleChapterId}`)
         .then(data => setSchedule({ opens_at: toLocalDateTime(data.opens_at), closes_at: toLocalDateTime(data.closes_at) }))
-        .catch(console.error);
+        .catch(err => setStatusMsg({ text: err.message, type: 'error' }));
     }
   }, [isOpen, scheduleChapterId]);
 
   const saveSchedule = async (e) => {
     e.preventDefault();
+    setScheduleSaving(true);
+    setStatusMsg({ text: '', type: '' });
     try {
       const result = await apiRequest('/admin/quiz-schedule', 'PUT', {
         chapter_id: Number(scheduleChapterId),
         opens_at: schedule.opens_at ? new Date(schedule.opens_at).toISOString() : null,
         closes_at: schedule.closes_at ? new Date(schedule.closes_at).toISOString() : null
       });
+      const savedSchedule = await apiRequest(`/quiz-schedule?chapter_id=${scheduleChapterId}`);
+      setSchedule({
+        opens_at: toLocalDateTime(savedSchedule.opens_at),
+        closes_at: toLocalDateTime(savedSchedule.closes_at)
+      });
       setStatusMsg({ text: result.message, type: 'success' });
     } catch (err) {
       setStatusMsg({ text: err.message, type: 'error' });
+    } finally {
+      setScheduleSaving(false);
     }
   };
 
@@ -700,7 +711,9 @@ export default function AdminDashboard({
               <label className="block text-sm font-bold text-stone-700">يغلق الامتحان في
                 <input type="datetime-local" value={schedule.closes_at} onChange={e => setSchedule(s => ({ ...s, closes_at: e.target.value }))} className="mt-1 block w-full rounded-xl border border-stone-300 p-3" />
               </label>
-              <button type="submit" className="px-5 py-2.5 rounded-xl bg-amber-700 text-white font-bold hover:bg-amber-800">حفظ المواعيد</button>
+              <button type="submit" disabled={scheduleSaving} className="px-5 py-2.5 rounded-xl bg-amber-700 text-white font-bold hover:bg-amber-800 disabled:opacity-60 disabled:cursor-wait">
+                {scheduleSaving ? 'جارٍ الحفظ...' : 'حفظ المواعيد'}
+              </button>
             </form>
           )}
 

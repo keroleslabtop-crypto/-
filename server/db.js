@@ -75,6 +75,15 @@ function initSchema() {
       setting_key TEXT PRIMARY KEY,
       setting_value TEXT
     );
+
+    CREATE TABLE IF NOT EXISTS quiz_exam_periods (
+      chapter_id INTEGER PRIMARY KEY,
+      opens_at TEXT,
+      closes_at TEXT,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE CASCADE,
+      CHECK (opens_at IS NULL OR closes_at IS NULL OR opens_at < closes_at)
+    );
   `);
 }
 

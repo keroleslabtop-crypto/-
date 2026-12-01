@@ -816,24 +816,60 @@ app.get('/api/leaderboard', async (req, res) => {
 // ==========================================
 
 function getLocalQuizSchedules() {
-  const row = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'quiz_schedules'").get();
-  try { return row?.setting_value ? JSON.parse(row.setting_value) : {}; } catch { return {}; }
+  const schedules = {};
+  db.prepare('SELECT chapter_id, opens_at, closes_at FROM quiz_exam_periods').all().forEach(row => {
+    schedules[row.chapter_id] = { opens_at: row.opens_at, closes_at: row.closes_at };
+  });
+
+  const legacyRow = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'quiz_schedules'").get();
+  try {
+    if (legacyRow?.setting_value) {
+      const legacySchedules = JSON.parse(legacyRow.setting_value);
+      Object.entries(legacySchedules).forEach(([chapterId, schedule]) => {
+        if (!Object.hasOwn(schedules, chapterId)) schedules[chapterId] = schedule;
+      });
+    }
+  } catch (error) {
+    console.warn('Unable to read legacy quiz schedule settings:', error.message);
+  }
+  return schedules;
 }
 
 async function getQuizSchedules() {
+  if (process.env.VERCEL && !supabase) {
+    const error = new Error('Persistent schedule storage is not configured on Vercel.');
+    error.code = 'QUIZ_STORE_UNCONFIGURED';
+    throw error;
+  }
   if (supabase) {
     const { data, error } = await supabase
-      .from('app_settings')
-      .select('setting_value')
-      .eq('setting_key', 'quiz_schedules')
-      .maybeSingle();
-    if (error && !['PGRST205', '42P01'].includes(error.code)) throw error;
-    if (error) console.warn('Supabase app_settings table is missing; using local schedule storage until migration is applied.');
-    if (data?.setting_value) {
-      try { return JSON.parse(data.setting_value); } catch { return {}; }
-    }
+      .from('quiz_exam_periods')
+      .select('chapter_id, opens_at, closes_at');
+    if (error) throw error;
+    const schedules = {};
+    (data || []).forEach(row => {
+      schedules[row.chapter_id] = { opens_at: row.opens_at, closes_at: row.closes_at };
+    });
+    return schedules;
   }
   return getLocalQuizSchedules();
+}
+
+function isMissingQuizPeriodsTable(error) {
+  return ['PGRST205', '42P01'].includes(error?.code);
+}
+
+function quizPeriodsErrorMessage(error) {
+  if (isMissingQuizPeriodsTable(error)) {
+    return 'جدول فترات الامتحانات غير موجود في قاعدة البيانات. شغّل ملف supabase_migrations/20261201_quiz_exam_periods.sql في Supabase SQL Editor ثم أعد المحاولة.';
+  }
+  if (error?.code === 'QUIZ_STORE_UNCONFIGURED') {
+    return 'قاعدة البيانات الدائمة غير مضبوطة على Vercel. أضف SUPABASE_URL وSUPABASE_SERVICE_ROLE_KEY إلى Environment Variables ثم أعد النشر.';
+  }
+  if (error?.code === '42501') {
+    return 'صلاحية قاعدة البيانات غير كافية لحفظ فترات الامتحان. تأكد من ضبط SUPABASE_SERVICE_ROLE_KEY في إعدادات Vercel.';
+  }
+  return null;
 }
 
 function getQuizSchedule(chapterId, schedules) {
@@ -870,6 +906,8 @@ app.get('/api/quiz-schedule', async (req, res) => {
     res.json({ ...schedule, is_open: isQuizOpen(schedule) });
   } catch (error) {
     console.error('Quiz schedule load error:', error);
+    const storageMessage = quizPeriodsErrorMessage(error);
+    if (storageMessage) return res.status(503).json({ error: storageMessage });
     res.status(500).json({ error: 'تعذر تحميل مواعيد الامتحان' });
   }
 });
@@ -889,20 +927,33 @@ app.put('/api/admin/quiz-schedule', requireAdmin, async (req, res) => {
   }
   const schedule = { opens_at: opensAt, closes_at: closesAt };
   try {
-    const schedules = await getQuizSchedules();
-    schedules[chapterId] = schedule;
-    const settingValue = JSON.stringify(schedules);
-    if (supabase) {
-      const { error } = await supabase.from('app_settings').upsert({
-        setting_key: 'quiz_schedules',
-        setting_value: settingValue
-      }, { onConflict: 'setting_key' });
-      if (error && !['PGRST205', '42P01'].includes(error.code)) throw error;
-      if (error) console.warn('Supabase app_settings table is missing; schedule changes will use local storage until migration is applied.');
+    if (process.env.VERCEL && !supabase) {
+      const error = new Error('Persistent schedule storage is not configured on Vercel.');
+      error.code = 'QUIZ_STORE_UNCONFIGURED';
+      throw error;
     }
-    db.prepare("INSERT INTO app_settings (setting_key, setting_value) VALUES ('quiz_schedules', ?) ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value").run(settingValue);
+    if (supabase) {
+      const { error } = await supabase.from('quiz_exam_periods').upsert({
+        chapter_id: chapterId,
+        opens_at: opensAt,
+        closes_at: closesAt,
+        updated_at: new Date().toISOString()
+      }, { onConflict: 'chapter_id' });
+      if (error) throw error;
+    } else {
+      db.prepare(`
+        INSERT INTO quiz_exam_periods (chapter_id, opens_at, closes_at, updated_at)
+        VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(chapter_id) DO UPDATE SET
+          opens_at = excluded.opens_at,
+          closes_at = excluded.closes_at,
+          updated_at = CURRENT_TIMESTAMP
+      `).run(chapterId, opensAt, closesAt);
+    }
   } catch (error) {
     console.error('Quiz schedule save error:', error);
+    const storageMessage = quizPeriodsErrorMessage(error);
+    if (storageMessage) return res.status(503).json({ error: storageMessage });
     return res.status(500).json({ error: 'تعذر حفظ مواعيد الامتحان في قاعدة البيانات' });
   }
   res.json({ ...schedule, is_open: isQuizOpen(schedule), message: 'تم حفظ مواعيد الامتحان' });

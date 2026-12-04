@@ -39,7 +39,7 @@ export default function QuizModal({
 
   // Load questions when modal opens
   useEffect(() => {
-    if (isOpen && chapter) {
+    if (isOpen && chapter && currentUser) {
       setLoading(true);
       setErrorMsg('');
       setSelectedAnswers({});

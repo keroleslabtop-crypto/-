@@ -34,7 +34,13 @@ export default function Navbar({
         <div className="order-1 flex items-center gap-2 sm:gap-3 min-w-0">
           <button
             id="chapter-menu-btn"
-            onClick={onToggleSidebar}
+            onClick={() => {
+              if (!currentUser) {
+                onOpenAuth();
+                return;
+              }
+              onToggleSidebar();
+            }}
             aria-haspopup="dialog"
             aria-controls="chapter-drawer"
             className="p-2 sm:px-3 sm:py-2 rounded-xl bg-slate-800 hover:bg-amber-900/50 text-amber-300 border border-amber-700/40 flex items-center gap-2 transition-all active:scale-95 shadow-sm hover:shadow"

@@ -139,6 +139,14 @@ export default function App() {
   const lastChapterId = currentUser?.progress?.last_chapter_id || activeChapterId || 1;
   const isChapterCompleted = activeChapter?.user_attempt && activeChapter.user_attempt.score !== undefined;
   const refreshQuizSchedule = () => apiRequest(`/quiz-schedule?chapter_id=${activeChapterId}`).then(setQuizSchedule).catch(() => {});
+  const openQuizModal = () => {
+    if (!currentUser) {
+      setAuthModalOpen(true);
+      return;
+    }
+    refreshQuizSchedule();
+    setQuizModalOpen(true);
+  };
 
   useEffect(() => {
     apiRequest(`/quiz-schedule?chapter_id=${activeChapterId}`).then(setQuizSchedule).catch(() => {});
@@ -152,7 +160,13 @@ export default function App() {
       
       {/* 1. Header & Navigation (matches items #1, #6, #5, #7) */}
       <Navbar
-        onToggleSidebar={() => setDrawerOpen(true)}
+        onToggleSidebar={() => {
+          if (!currentUser) {
+            setAuthModalOpen(true);
+            return;
+          }
+          setDrawerOpen(true);
+        }}
         onOpenLeaderboard={() => setLeaderboardOpen(true)}
         onJumpToCurrentChapter={handleSelectChapter}
         currentUser={currentUser}
@@ -276,7 +290,7 @@ export default function App() {
                 <div>
                   <button
                     type="button"
-                    onClick={() => { refreshQuizSchedule(); setQuizModalOpen(true); }}
+                    onClick={openQuizModal}
                     className="w-full sm:w-auto px-6 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-amber-300 font-bold text-sm shadow-md transition flex items-center justify-center gap-2 mx-auto"
                   >
                     <BookOpen className="w-4 h-4 text-amber-400" />
@@ -290,7 +304,7 @@ export default function App() {
                 <button
                   type="button"
                   disabled={!quizSchedule.is_open}
-                  onClick={() => { refreshQuizSchedule(); setQuizModalOpen(true); }}
+                  onClick={openQuizModal}
                   className="w-full sm:w-auto px-8 py-4 rounded-2xl bg-gradient-to-r from-amber-600 via-amber-500 to-amber-600 hover:from-amber-500 hover:to-amber-400 text-white font-black text-base sm:text-lg shadow-xl hover:shadow-2xl hover:scale-105 active:scale-95 transition-all flex items-center justify-center gap-2.5 mx-auto disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
                 >
                   <Sparkles className="w-5 h-5 text-amber-100 animate-spin-slow" />

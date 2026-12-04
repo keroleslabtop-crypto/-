@@ -514,7 +514,7 @@ app.get('/api/chapters/:id/video-url', requireAuth, async (req, res) => {
 });
 
 // Get quiz questions for a chapter
-app.get('/api/chapters/:id/quiz', async (req, res) => {
+app.get('/api/chapters/:id/quiz', requireAuth, async (req, res) => {
   try {
     const schedules = await getQuizSchedules();
     const schedule = getQuizSchedule(parseInt(req.params.id, 10), schedules);

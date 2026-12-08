@@ -33,6 +33,13 @@ export default function AuthModal({
   const [regPhone, setRegPhone] = useState('');
   const [regPassword, setRegPassword] = useState('');
 
+  // Forgot password form
+  const [resetUsername, setResetUsername] = useState('');
+  const [resetPhone, setResetPhone] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetPasswordConfirm, setResetPasswordConfirm] = useState('');
+
   if (!isOpen) return null;
 
   const handleLogin = async (e) => {
@@ -77,6 +84,38 @@ export default function AuthModal({
       onClose();
     } catch (err) {
       setErrorMsg(err.message || 'فشل تسجيل الحساب الجديد');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResetPassword = async (e) => {
+    e.preventDefault();
+    setErrorMsg('');
+
+    if (resetPassword !== resetPasswordConfirm) {
+      setErrorMsg('كلمتا المرور الجديدتان غير متطابقتين');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await apiRequest('/auth/reset-password', 'POST', {
+        username: resetUsername.trim(),
+        phone: resetPhone.trim(),
+        reset_code: resetCode.trim(),
+        new_password: resetPassword
+      });
+      setErrorMsg('');
+      setResetPassword('');
+      setResetPasswordConfirm('');
+      setResetCode('');
+      setActiveTab('login');
+      setLoginUsername(resetUsername.trim());
+      setLoginPassword('');
+      alert(res.message || 'تم تعديل كلمة المرور بنجاح');
+    } catch (err) {
+      setErrorMsg(err.message || 'تعذر تعديل كلمة المرور');
     } finally {
       setLoading(false);
     }
@@ -145,6 +184,19 @@ export default function AuthModal({
           >
             <UserPlus className="w-4 h-4" />
             <span>متسابق جديد</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { setActiveTab('reset'); setErrorMsg(''); }}
+            className={`flex-1 py-2 text-xs sm:text-sm font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 ${
+              activeTab === 'reset'
+                ? 'bg-white text-amber-900 shadow-sm'
+                : 'text-stone-500 hover:text-stone-800'
+            }`}
+          >
+            <KeyRound className="w-4 h-4" />
+            <span>نسيت كلمة المرور</span>
           </button>
         </div>
 
@@ -215,7 +267,7 @@ export default function AuthModal({
                 </button>
               </div>
             </form>
-          ) : (
+          ) : activeTab === 'register' ? (
             /* Register Form */
             <form onSubmit={handleRegister} className="space-y-3">
               <div>
@@ -293,6 +345,93 @@ export default function AuthModal({
               >
                 <UserPlus className="w-4 h-4" />
                 <span>{loading ? 'جاري التسجيل...' : 'تسجيل والبدء في المسابقة'}</span>
+              </button>
+            </form>
+          ) : (
+            /* Forgot Password Form */
+            <form onSubmit={handleResetPassword} className="space-y-3">
+              <p className="text-xs text-stone-600 leading-relaxed bg-amber-50 border border-amber-200 rounded-xl p-3">
+                أدخل اسم المستخدم ورقم الهاتف المسجل بالحساب وكود التعديل لتهيئة كلمة مرور جديدة.
+              </p>
+
+              <div>
+                <label className="block text-xs font-bold text-stone-700 mb-1">اسم المستخدم *</label>
+                <div className="relative">
+                  <User className="w-4 h-4 text-stone-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    required
+                    value={resetUsername}
+                    onChange={(e) => setResetUsername(e.target.value)}
+                    placeholder="اسم المستخدم"
+                    className="w-full pr-9 pl-3 py-2.5 rounded-xl border border-stone-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/50"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-stone-700 mb-1">رقم الهاتف المسجل *</label>
+                <div className="relative">
+                  <Phone className="w-4 h-4 text-stone-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="tel"
+                    required
+                    value={resetPhone}
+                    onChange={(e) => setResetPhone(e.target.value)}
+                    placeholder="01xxxxxxxxx"
+                    className="w-full pr-9 pl-3 py-2.5 rounded-xl border border-stone-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/50"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-stone-700 mb-1">كود التعديل *</label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-stone-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    required
+                    value={resetCode}
+                    onChange={(e) => setResetCode(e.target.value)}
+                    placeholder="l123"
+                    className="w-full pr-9 pl-3 py-2.5 rounded-xl border border-stone-300 bg-white text-sm tracking-wider focus:outline-none focus:ring-2 focus:ring-amber-500/50"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-stone-700 mb-1">كلمة المرور الجديدة *</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={resetPassword}
+                  onChange={(e) => setResetPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full px-3 py-2.5 rounded-xl border border-stone-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/50"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-stone-700 mb-1">تأكيد كلمة المرور الجديدة *</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={resetPasswordConfirm}
+                  onChange={(e) => setResetPasswordConfirm(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full px-3 py-2.5 rounded-xl border border-stone-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/50"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-sm shadow-md transition active:scale-95 disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                <KeyRound className="w-4 h-4" />
+                <span>{loading ? 'جاري التعديل...' : 'تعديل كلمة المرور'}</span>
               </button>
             </form>
           )}

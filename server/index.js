@@ -232,6 +232,79 @@ app.post('/api/auth/login', async (req, res) => {
   }
 });
 
+function normalizePhone(phone) {
+  return String(phone || '').replace(/[^0-9]/g, '');
+}
+
+function resetCodesMatch(supplied) {
+  const expected = String(process.env.PASSWORD_RESET_CODE || 'l123');
+  const suppliedBuffer = Buffer.from(String(supplied || ''));
+  const expectedBuffer = Buffer.from(expected);
+  return suppliedBuffer.length === expectedBuffer.length
+    && crypto.timingSafeEqual(suppliedBuffer, expectedBuffer);
+}
+
+// Reset a contestant password after verifying username and registered phone
+app.post('/api/auth/reset-password', async (req, res) => {
+  try {
+    const username = String(req.body.username || '').trim().toLowerCase();
+    const phone = normalizePhone(req.body.phone);
+    const newPassword = String(req.body.new_password || '');
+
+    if (!username || !phone) {
+      return res.status(400).json({ error: 'اسم المستخدم ورقم الهاتف مطلوبان' });
+    }
+    if (!resetCodesMatch(req.body.reset_code)) {
+      return res.status(403).json({ error: 'كود التعديل غير صحيح' });
+    }
+    if (newPassword.length < 6) {
+      return res.status(400).json({ error: 'كلمة المرور الجديدة يجب ألا تقل عن 6 أحرف' });
+    }
+
+    const passwordHash = bcrypt.hashSync(newPassword, bcrypt.genSaltSync(10));
+    let matchedUser = null;
+
+    if (supabase) {
+      const { data: supabaseUser } = await supabase
+        .from('users')
+        .select('id, username, phone')
+        .eq('username', username)
+        .maybeSingle();
+
+      if (supabaseUser && normalizePhone(supabaseUser.phone) === phone) {
+        matchedUser = supabaseUser;
+        const { error: updateError } = await supabase
+          .from('users')
+          .update({ password_hash: passwordHash })
+          .eq('id', supabaseUser.id);
+        if (updateError) throw updateError;
+      }
+    }
+
+    if (!matchedUser) {
+      const localUser = db.prepare('SELECT id, username, phone FROM users WHERE lower(username) = ?').get(username);
+      if (localUser && normalizePhone(localUser.phone) === phone) {
+        matchedUser = localUser;
+        db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, localUser.id);
+      }
+    } else {
+      const localUser = db.prepare('SELECT id FROM users WHERE lower(username) = ?').get(username);
+      if (localUser) {
+        db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, localUser.id);
+      }
+    }
+
+    if (!matchedUser) {
+      return res.status(404).json({ error: 'بيانات الحساب غير متطابقة' });
+    }
+
+    res.json({ message: 'تم تعديل كلمة المرور بنجاح، يمكنك تسجيل الدخول الآن' });
+  } catch (error) {
+    console.error('Password reset error:', error);
+    res.status(500).json({ error: 'تعذر تعديل كلمة المرور، حاول مرة أخرى' });
+  }
+});
+
 // Current user profile & progress
 app.get('/api/auth/me', requireAuth, async (req, res) => {
   try {

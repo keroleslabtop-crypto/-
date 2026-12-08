@@ -237,7 +237,7 @@ function normalizePhone(phone) {
 }
 
 function resetCodesMatch(supplied) {
-  const expected = String(process.env.PASSWORD_RESET_CODE || 'l123');
+  const expected = String(process.env.PASSWORD_RESET_CODE || 'nmk00');
   const suppliedBuffer = Buffer.from(String(supplied || ''));
   const expectedBuffer = Buffer.from(expected);
   return suppliedBuffer.length === expectedBuffer.length

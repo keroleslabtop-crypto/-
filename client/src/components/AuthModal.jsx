@@ -389,11 +389,10 @@ export default function AuthModal({
                 <div className="relative">
                   <KeyRound className="w-4 h-4 text-stone-400 absolute right-3 top-1/2 -translate-y-1/2" />
                   <input
-                    type="text"
+                    type="password"
                     required
                     value={resetCode}
                     onChange={(e) => setResetCode(e.target.value)}
-                    placeholder="l123"
                     className="w-full pr-9 pl-3 py-2.5 rounded-xl border border-stone-300 bg-white text-sm tracking-wider focus:outline-none focus:ring-2 focus:ring-amber-500/50"
                   />
                 </div>

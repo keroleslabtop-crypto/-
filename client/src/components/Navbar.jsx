@@ -20,7 +20,10 @@ export default function Navbar({
   onOpenAuth, 
   onLogout,
   onOpenAdmin,
-  activeChapterId
+  activeChapterId,
+  christmasEnabled,
+  christmasMode,
+  onOpenChristmas
 }) {
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
 
@@ -87,6 +90,21 @@ export default function Navbar({
             <span className="hidden sm:inline text-amber-200/90 font-normal text-xs">أين توقفت:</span>
             <span className="text-amber-300 font-bold">أصحاح {lastChapter}</span>
           </button>
+
+          {christmasEnabled && (
+            <button
+              onClick={onOpenChristmas}
+              className={`flex-1 sm:flex-none justify-center min-w-0 flex items-center gap-1.5 px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-xl border font-bold text-xs sm:text-sm transition-all active:scale-95 cursor-pointer ${
+                christmasMode
+                  ? 'bg-red-700 border-amber-400 text-white shadow-md'
+                  : 'bg-red-900/40 hover:bg-red-800/60 border-red-500/40 text-red-100'
+              }`}
+              title="٧ أيام كريسماس"
+            >
+              <span>🎄</span>
+              <span>كريسماس</span>
+            </button>
+          )}
         </div>
 
         {/* Right: #7 Login / User Profile & Admin menu (قائمة تسجيل الدخول) */}

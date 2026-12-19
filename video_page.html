@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>صفحة القرآن والأسئلة</title>
+    <style>
+        /* ---------- تنسيق عام ---------- */
+        body {font-family: "Segoe UI", Tahoma, sans-serif; margin:0; padding:0; background:#fafafa; color:#333;}
+        .container {max-width: 960px; margin:auto; padding:1rem;}
+
+        /* ---------- أقسام الآيات والأسئلة ---------- */
+        .section {margin-bottom:2rem;}
+        .section h2 {font-size:1.4rem; margin-bottom:0.5rem; color:#2c3e50;}
+
+        /* ---------- فيديو متجاوب ---------- */
+        .video-wrapper {
+            position: relative;
+            width: 100%;
+            max-width: 600px; /* الحد الأقصى لعرض الفيديو لتقليصه داخل الصفحة */
+            /* نسبة الارتفاع 16:9 → 56.25% */
+            padding-top: 56.25%;
+            margin: 2rem auto; /* وسطي الفيديو مع مساحة فوق وتحت */
+        }
+        .video-wrapper iframe,
+        .video-wrapper video {
+            position: absolute;
+            top:0; left:0;
+            width:100%; height:100%;
+            border:none;
+            border-radius:8px;
+        }
+
+        /* ---------- عنوان الفيديو ---------- */
+        .video-title {
+            text-align:center;
+            font-size:1.2rem;
+            margin-top:0.5rem;
+            color:#34495e;
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+
+    <!-- ----------------- قسم الآيات ----------------- -->
+    <section class="section" id="verses">
+        <h2>الآيات</h2>
+        <!-- ضع نص الآيات هنا -->
+        <p>...</p>
+    </section>
+
+    <!-- ----------------- فيديو (سيتم ملؤه بالـ JS) ----------------- -->
+    <section class="section" id="video-section">
+        <div class="video-title" id="video-title"></div>
+        <div class="video-wrapper" id="video-wrapper">
+            <!-- سيتم استبداله إما بـ <iframe> أو بـ <video> حسب نوع الرابط -->
+        </div>
+    </section>
+
+    <!-- ----------------- قسم الأسئلة ----------------- -->
+    <section class="section" id="questions">
+        <h2>الأسئلة</h2>
+        <!-- ضع أسئلة القارئ هنا -->
+        <p>...</p>
+    </section>
+
+</div>
+
+<script>
+/* -------------------------------------------------
+   قراءة معاملات URL:
+   ?title=عنوان%20الفيديو&url=https%3A%2F%2Fdrive.google.com%2F...
+   ------------------------------------------------- */
+function getQueryParam(name) {
+    const params = new URLSearchParams(window.location.search);
+    return params.get(name);
+}
+
+const videoTitle = getQueryParam('title') || 'العنوان غير متاح';
+const videoUrl   = getQueryParam('url');
+
+// 1. وضع العنوان
+document.getElementById('video-title').textContent = videoTitle;
+
+// 2. إنشاء العنصر المناسب للفيديو
+const wrapper = document.getElementById('video-wrapper');
+
+if (videoUrl) {
+    // محاولة استخراج معرف ملف Google Drive إذا كان الرابط من نوع /d/FILE_ID/
+    const driveIdMatch = videoUrl.match(/\/d\/([^/]+)/);
+    if (driveIdMatch) {
+        const fileId = driveIdMatch[1];
+        const embedSrc = `https://drive.google.com/file/d/${fileId}/preview`;
+        const iframe = document.createElement('iframe');
+        iframe.src = embedSrc;
+        iframe.allow = 'autoplay; fullscreen';
+        wrapper.appendChild(iframe);
+    } else {
+        // إذا كان الرابط مباشرًا لملف فيديو (MP4) نستخدم <video>
+        const video = document.createElement('video');
+        video.src = videoUrl;
+        video.controls = true;
+        video.autoplay = false;
+        wrapper.appendChild(video);
+    }
+} else {
+    wrapper.innerHTML = '<p style="color:#e74c3c;">لم يتم تحديد رابط الفيديو.</p>';
+}
+</script>
+</body>
+</html>

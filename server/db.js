@@ -84,7 +84,81 @@ function initSchema() {
       FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE CASCADE,
       CHECK (opens_at IS NULL OR closes_at IS NULL OR opens_at < closes_at)
     );
+
+    -- ==========================================
+    -- 7 Christmas Days Feature Tables
+    -- ==========================================
+    CREATE TABLE IF NOT EXISTS christmas_days (
+      day_number INTEGER PRIMARY KEY CHECK (day_number BETWEEN 1 AND 7),
+      title TEXT NOT NULL,
+      subtitle TEXT,
+      text_content TEXT NOT NULL,
+      video_url TEXT,
+      video_title TEXT,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS christmas_questions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      day_number INTEGER CHECK (day_number IS NULL OR day_number BETWEEN 1 AND 7),
+      text TEXT NOT NULL,
+      options_json TEXT NOT NULL, -- JSON array of 4 objects: [{"id":"opt_1","text":"..."}, ...]
+      correct_option_id TEXT NOT NULL,
+      points INTEGER DEFAULT 10,
+      is_active INTEGER DEFAULT 1,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS christmas_user_questions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      day_number INTEGER NOT NULL CHECK (day_number BETWEEN 1 AND 7),
+      question_id INTEGER NOT NULL,
+      wheel_slot INTEGER NOT NULL CHECK (wheel_slot BETWEEN 0 AND 6),
+      status TEXT NOT NULL DEFAULT 'assigned' CHECK (status IN ('assigned', 'in_progress', 'finished')),
+      options_order TEXT, -- JSON array or map of option IDs
+      questions_data_json TEXT, -- JSON storing all question_ids and answers for multi-question days
+      assigned_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      started_at DATETIME,
+      finished_at DATETIME,
+      selected_option_id TEXT,
+      is_correct INTEGER,
+      points_awarded INTEGER DEFAULT 0,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (question_id) REFERENCES christmas_questions(id),
+      UNIQUE (user_id, day_number),
+      UNIQUE (user_id, question_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_christmas_uq_user_day
+      ON christmas_user_questions (user_id, day_number);
+
+    CREATE TABLE IF NOT EXISTS christmas_day_settings (
+      day_number INTEGER PRIMARY KEY CHECK (day_number BETWEEN 1 AND 7),
+      is_open INTEGER NOT NULL DEFAULT 0,
+      answers_open INTEGER NOT NULL DEFAULT 1,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS christmas_admin_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      admin_user_id INTEGER,
+      admin_username TEXT,
+      action TEXT NOT NULL,
+      details_json TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
   `);
+
+  // Safe migration for existing databases: ensure day_number & questions_data_json exist
+  const qCols = db.prepare('PRAGMA table_info(christmas_questions)').all();
+  if (!qCols.some(c => c.name === 'day_number')) {
+    db.exec('ALTER TABLE christmas_questions ADD COLUMN day_number INTEGER');
+  }
+  const uqCols = db.prepare('PRAGMA table_info(christmas_user_questions)').all();
+  if (!uqCols.some(c => c.name === 'questions_data_json')) {
+    db.exec('ALTER TABLE christmas_user_questions ADD COLUMN questions_data_json TEXT');
+  }
 }
 
 const chapterTitles = [
@@ -343,6 +417,207 @@ function seedData() {
     for (const c of contestants) {
       const res = insertUser.run(c.user, c.name, c.church, '0123456789', hash);
       insertProgress.run(res.lastInsertRowid, c.ch, c.score, c.time, Math.floor(c.score / 10));
+    }
+  }
+
+  // Seed 7 Christmas Days if empty
+  const xmasDaysCount = db.prepare('SELECT COUNT(*) as count FROM christmas_days').get().count;
+  if (xmasDaysCount === 0) {
+    const xmasDays = [
+      {
+        day: 1,
+        title: 'اليوم الأول: بشارة الملاك جبرائيل',
+        sub: 'لوقا ١: ٢٦ - ٣٨ | فرح البشارة وطاعة العذراء مريم',
+        text: '٢٦ وَفِي الشَّهْرِ السَّادِسِ أُرْسِلَ جِبْرَائِيلُ الْمَلاَكُ مِنَ اللهِ إِلَى مَدِينَةٍ مِنَ الْجَلِيلِ اسْمُهَا نَاصِرَةُ،\n٢٧ إِلَى عَذْرَاءَ مَخْطُوبَةٍ لِرَجُلٍ مِنْ بَيْتِ دَاوُدَ اسْمُهُ يُوسُفُ. وَاسْمُ الْعَذْرَاءِ مَرْيَمُ.\n٢٨ فَدَخَلَ إِلَيْهَا الْمَلاَكُ وَقَالَ: «سَلاَمٌ لَكِ أَيَّتُهَا الْمُنْعَمُ عَلَيْهَا! اَلرَّبُّ مَعَكِ. مُبَارَكَةٌ أَنْتِ فِي النِّسَاءِ».\n٣٠ فَقَالَ لَهَا الْمَلاَكُ: «لاَ تَخَافِي يَا مَرْيَمُ، لأَنَّكِ قَدْ وَجَدْتِ نِعْمَةً عِنْدَ اللهِ.\n٣١ وَهَا أَنْتِ سَتَحْبَلِينَ وَتَلِدِينَ ابْنًا وَتُسَمِّينَهُ يَسُوعَ.\n٣٨ فَقَالَتْ مَرْيَمُ: «هُوَذَا أَنَا أَمَةُ الرَّبِّ. لِيَكُنْ لِي كَقَوْلِكَ».',
+        videoUrl: '',
+        videoTitle: 'تأمل اليوم الأول: بشارة الميلاد'
+      },
+      {
+        day: 2,
+        title: 'اليوم الثاني: زيارة العذراء لأليصابات',
+        sub: 'لوقا ١: ٣٩ - ٥٦ | تسبحة العذراء وتواضعها',
+        text: '٣٩ فَقَامَتْ مَرْيَمُ فِي تِلْكَ الأَيَّامِ وَذَهَبَتْ بِسُرْعَةٍ إِلَى الْجِبَالِ إِلَى مَدِينَةِ يَهُوذَا،\n٤٠ وَدَخَلَتْ بَيْتَ زَكَرِيَّا وَسَلَّمَتْ عَلَى أَلِيصَابَاتَ.\n٤٢ وَصَرَخَتْ بِصَوْتٍ عَظِيمٍ وَقَالَتْ: «مُبَارَكَةٌ أَنْتِ فِي النِّسَاءِ وَمُبَارَكَةٌ هِيَ ثَمَرَةُ بَطْنِكِ!».\n٤٦ فَقَالَتْ مَرْيَمُ: «تُعَظِّمُ نَفْسِي الرَّبَّ،\n٤٧ وَتَبْتَهِجُ رُوحِي بِاللهِ مُخَلِّصِي».',
+        videoUrl: '',
+        videoTitle: 'تأمل اليوم الثاني: تسبحة العذراء'
+      },
+      {
+        day: 3,
+        title: 'اليوم الثالث: الرحلة إلى بيت لحم',
+        sub: 'لوقا ٢: ١ - ٥ | الاكتتاب والوعد الإلهي',
+        text: '١ وَفِي تِلْكَ الأَيَّامِ صَدَرَ أَمْرٌ مِنْ أُوغُسْطُسَ قَيْصَرَ بِأَنْ يُكْتَتَبَ كُلُّ الْمَسْكُونَةِ.\n٤ فَصَعِدَ يُوسُفُ أَيْضًا مِنَ الْجَلِيلِ مِنْ مَدِينَةِ النَّاصِرَةِ إِلَى الْيَهُودِيَّةِ، إِلَى مَدِينَةِ دَاوُدَ الَّتِي تُدْعَى بَيْتَ لَحْمٍ، لِكَوْنِهِ مِنْ بَيْتِ دَاوُدَ وَعَشِيرَتِهِ،\n٥ لِيُكْتَتَبَ مَعَ مَرْيَمَ امْرَأَتِهِ الْمَخْطُوبَةِ وَهِيَ حُبْلَى.',
+        videoUrl: '',
+        videoTitle: 'تأمل اليوم الثالث: الطريق إلى بيت لحم'
+      },
+      {
+        day: 4,
+        title: 'اليوم الرابع: ميلاد المخلص في المزود',
+        sub: 'لوقا ٢: ٦ - ٧ | التواضع الإلهي وميلاد يسوع',
+        text: '٦ وَبَيْنَمَا هُمَا هُنَاكَ تَمَّتْ أَيَّامُهَا لِتَلِدَ.\n٧ فَوَلَدَتِ ابْنَهَا الْبِكْرَ وَقَمَّطَتْهُ وَأَضْجَعَتْهُ فِي الْمِذْوَدِ، إِذْ لَمْ يَكُنْ لَهُمَا مَوْضِعٌ فِي الْمَنْزِلِ.',
+        videoUrl: '',
+        videoTitle: 'تأمل اليوم الرابع: سر المذود'
+      },
+      {
+        day: 5,
+        title: 'اليوم الخامس: بشارة الملائكة للرعاة',
+        sub: 'لوقا ٢: ٨ - ٢٠ | المجد لله في الأعالي',
+        text: '١٠ فَقَالَ لَهُمُ الْمَلاَكُ: «لاَ تَخَافُوا! فَهَا أَنَا أُبَشِّرُكُمْ بِفَرَحٍ عَظِيمٍ يَكُونُ لِجَمِيعِ الشَّعْبِ:\n١١ أَنَّهُ وُلِدَ لَكُمُ الْيَوْمَ فِي مَدِينَةِ دَاوُدَ مُخَلِّصٌ هُوَ الْمَسِيحُ الرَّبُّ.\n١٤ «اَلْمَجْدُ للهِ فِي الأَعَالِي، وَعَلَى الأَرْضِ السَّلاَمُ، وَبِالنَّاسِ الْمَسَرَّةُ».',
+        videoUrl: '',
+        videoTitle: 'تأمل اليوم الخامس: تسبحة الملائكة والرعاة'
+      },
+      {
+        day: 6,
+        title: 'اليوم السادس: نجم المجوس وهداياهم',
+        sub: 'متى ٢: ١ - ١٢ | ذهب ولبان ومر',
+        text: '١ وَلَمَّا وُلِدَ يَسُوعُ فِي بَيْتِ لَحْمِ الْيَهُودِيَّةِ فِي أَيَّامِ هِيرُودُسَ الْمَلِكِ، إِذَا مَجُوسٌ مِنَ الْمَشْرِقِ قَدْ جَاءُوا إِلَى أُورُشَلِيمَ\n٢ قَائِلِينَ: «أَيْنَ هُوَ الْمَوْلُودُ مَلِكُ الْيَهُودِ؟ فَإِنَّنَا رَأَيْنَا نَجْمَهُ فِي الْمَشْرِقِ وَأَتَيْنَا لِنَسْجُدَ لَهُ».\n١١ وَأَتَوْا إِلَى الْبَيْتِ، وَرَأَوْا الصَّبِيَّ مَعَ مَرْيَمَ أُمِّهِ، فَخَرُّوا وَسَجَدُوا لَهُ. ثُمَّ فَتَحُوا كُنُوزَهُمْ وَقَدَّمُوا لَهُ هَدَايَا: ذَهَبًا وَلُبَانًا وَمُرًّا.',
+        videoUrl: '',
+        videoTitle: 'تأمل اليوم السادس: سجود المجوس'
+      },
+      {
+        day: 7,
+        title: 'اليوم السابع: عمانوئيل الله معنا',
+        sub: 'متى ١: ٢١ - ٢٣، يوحنا ١: ١٤ | الكلمة صار جسدًا',
+        text: '٢١ فَسَتَلِدُ ابْنًا وَتَدْعُو اسْمَهُ يَسُوعَ. لأَنَّهُ يُخَلِّصُ شَعْبَهُ مِنْ خَطَايَاهُمْ.\n٢٣ «هُوَذَا الْعَذْرَاءُ تَحْبَلُ وَتَلِدُ ابْنًا، وَيَدْعُونَ اسْمَهُ عِمَّانُوئِيلَ» الَّذِي تَفْسِيرُهُ: اَللهُ مَعَنَا.\n١٤ وَالْكَلِمَةُ صَارَ جَسَدًا وَحَلَّ بَيْنَنَا، وَرَأَيْنَا مَجْدَهُ، مَجْدًا كَمَا لِوَحِيدٍ مِنَ الآبِ، مَمْلُوءًا نِعْمَةً وَحَقًّا.',
+        videoUrl: '',
+        videoTitle: 'تأمل اليوم السابع: الله معنا'
+      }
+    ];
+    const insertDay = db.prepare(`
+      INSERT INTO christmas_days (day_number, title, subtitle, text_content, video_url, video_title)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `);
+    const insertSetting = db.prepare(`
+      INSERT OR IGNORE INTO christmas_day_settings (day_number, is_open, answers_open)
+      VALUES (?, 0, 1)
+    `);
+    for (const d of xmasDays) {
+      insertDay.run(d.day, d.title, d.sub, d.text, d.videoUrl, d.videoTitle);
+      insertSetting.run(d.day);
+    }
+  }
+
+  db.prepare(`INSERT OR IGNORE INTO app_settings (setting_key, setting_value) VALUES ('christmas_enabled', 'true')`).run();
+  db.prepare(`INSERT OR IGNORE INTO app_settings (setting_key, setting_value) VALUES ('christmas_sound_url', '')`).run();
+
+  const xmasQCount = db.prepare('SELECT COUNT(*) as count FROM christmas_questions').get().count;
+  if (xmasQCount === 0) {
+    const xmasQuestions = [
+      {
+        text: 'في أي مدينة وُلِدَ الرب يسوع المسيح حسب البشائر؟',
+        options: [
+          { id: 'a', text: 'بيت لحم اليهودية' },
+          { id: 'b', text: 'الناصرة' },
+          { id: 'c', text: 'كفرناحوم' },
+          { id: 'd', text: 'أريحا' }
+        ],
+        correct: 'a',
+        points: 10
+      },
+      {
+        text: 'ما اسم الملاك الذي بشّر السيدة العذراء مريم بميلاد يسوع؟',
+        options: [
+          { id: 'a', text: 'ميخائيل' },
+          { id: 'b', text: 'جبرائيل' },
+          { id: 'c', text: 'رافائيل' },
+          { id: 'd', text: 'سوريال' }
+        ],
+        correct: 'b',
+        points: 10
+      },
+      {
+        text: 'ما هي الهدايا الثلاث التي قدّمها المجوس للطفل يسوع؟',
+        options: [
+          { id: 'a', text: 'فضة وزيت وعسل' },
+          { id: 'b', text: 'ذهب ولبان ومر' },
+          { id: 'c', text: 'حرير وأحجار كريمة وخبز' },
+          { id: 'd', text: 'نحاس وبخور وخمر' }
+        ],
+        correct: 'b',
+        points: 10
+      },
+      {
+        text: 'ما تفسير اسم «عمانوئيل» الذي ذُكر في نبوة إشعياء وإنجيل متى؟',
+        options: [
+          { id: 'a', text: 'ملك السلام' },
+          { id: 'b', text: 'الله معنا' },
+          { id: 'c', text: 'نور العالم' },
+          { id: 'd', text: 'الراعي الصالح' }
+        ],
+        correct: 'b',
+        points: 10
+      },
+      {
+        text: 'من هم أول من بُشّروا بميلاد المخلص من الملائكة في الحقول؟',
+        options: [
+          { id: 'a', text: 'الفريسيون' },
+          { id: 'b', text: 'الرعاة الساهرون على رعيتهم' },
+          { id: 'c', text: 'جنود هيرودس' },
+          { id: 'd', text: 'تجار أورشليم' }
+        ],
+        correct: 'b',
+        points: 10
+      },
+      {
+        text: 'ماذا كانت تسبحة الملائكة ليلة الميلاد؟',
+        options: [
+          { id: 'a', text: 'المجد لله في الأعالي وعلى الأرض السلام وبالناس المسرة' },
+          { id: 'b', text: 'الرب نوري وخلاصي ممن أخاف' },
+          { id: 'c', text: 'طوبى للودعاء لأنهم يرثون الأرض' },
+          { id: 'd', text: 'أوصنا لابن داود في الأعالي' }
+        ],
+        correct: 'a',
+        points: 10
+      },
+      {
+        text: 'لماذا صعد يوسف ومريم من الناصرة إلى بيت لحم؟',
+        options: [
+          { id: 'a', text: 'للاحتفال بعيد المظال' },
+          { id: 'b', text: 'تنفيذًا لأمر أوغسطس قيصر بالاكتتاب' },
+          { id: 'c', text: 'لزيارة نيقوديموس' },
+          { id: 'd', text: 'للتجارة في أورشليم' }
+        ],
+        correct: 'b',
+        points: 10
+      },
+      {
+        text: 'أين أضجعت السيدة العذراء الطفل يسوع عند ولادته؟',
+        options: [
+          { id: 'a', text: 'في قصر هيرودس' },
+          { id: 'b', text: 'في مذود البقر لعدم وجود موضع في المنزل' },
+          { id: 'c', text: 'في هيكل أورشليم' },
+          { id: 'd', text: 'في بيت زكريا الكاهن' }
+        ],
+        correct: 'b',
+        points: 10
+      },
+      {
+        text: 'ماذا كان جواب السيدة العذراء مريم للملاك جبرائيل عند البشارة؟',
+        options: [
+          { id: 'a', text: 'هوذا أنا أمة الرب ليكن لي كقولك' },
+          { id: 'b', text: 'أرسل غيري يا رب' },
+          { id: 'c', text: 'انتظر حتى أستشير يوسف' },
+          { id: 'd', text: 'لا أستطيع تحمل هذا الأمر' }
+        ],
+        correct: 'a',
+        points: 10
+      },
+      {
+        text: 'إلى أين هرب يوسف النجار ومريم والطفل يسوع لحماية الطفل من هيرودس؟',
+        options: [
+          { id: 'a', text: 'إلى روما' },
+          { id: 'b', text: 'إلى أرض مصر' },
+          { id: 'c', text: 'إلى دمشق' },
+          { id: 'd', text: 'إلى أنطاكية' }
+        ],
+        correct: 'b',
+        points: 10
+      }
+    ];
+    const insertXQ = db.prepare(`
+      INSERT INTO christmas_questions (text, options_json, correct_option_id, points, is_active)
+      VALUES (?, ?, ?, ?, 1)
+    `);
+    for (const q of xmasQuestions) {
+      insertXQ.run(q.text, JSON.stringify(q.options), q.correct, q.points);
     }
   }
 }

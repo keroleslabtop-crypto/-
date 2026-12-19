@@ -7,6 +7,7 @@ import LeaderboardModal from './components/LeaderboardModal';
 import AuthModal from './components/AuthModal';
 import AdminDashboard from './components/AdminDashboard';
 import VideoSection from './components/VideoSection';
+import ChristmasView from './christmas/ChristmasView';
 import { apiRequest, getToken, setToken, setSavedUser } from './api';
 import { 
   Award, 
@@ -35,6 +36,8 @@ export default function App() {
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [christmasEnabled, setChristmasEnabled] = useState(true);
+  const [christmasMode, setChristmasMode] = useState(false);
 
   // Load current user session and chapters on startup
   useEffect(() => {
@@ -68,6 +71,18 @@ export default function App() {
     } finally {
       setLoading(false);
     }
+
+    // 3. Check Christmas feature flag
+    refreshChristmasStatus();
+  };
+
+  const refreshChristmasStatus = () => {
+    apiRequest('/christmas/status')
+      .then(res => {
+        setChristmasEnabled(Boolean(res.christmas_enabled));
+        if (!res.christmas_enabled) setChristmasMode(false);
+      })
+      .catch(() => {});
   };
 
   // Fetch active chapter details whenever activeChapterId changes
@@ -156,7 +171,7 @@ export default function App() {
     : null;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#fbf9f5] text-stone-900 selection:bg-amber-200">
+    <div className={`min-h-screen flex flex-col ${christmasMode && christmasEnabled && currentUser ? 'bg-transparent' : 'bg-[#fbf9f5]'} text-stone-900 selection:bg-amber-200`}>
       
       {/* 1. Header & Navigation (matches items #1, #6, #5, #7) */}
       <Navbar
@@ -174,9 +189,28 @@ export default function App() {
         onLogout={handleLogout}
         onOpenAdmin={() => setAdminModalOpen(true)}
         activeChapterId={activeChapterId}
+        christmasEnabled={christmasEnabled}
+        christmasMode={christmasMode}
+        onOpenChristmas={() => {
+          if (!currentUser) {
+            setAuthModalOpen(true);
+            return;
+          }
+          setChristmasMode(prev => !prev);
+        }}
       />
 
-      {/* Main Content Area */}
+      {christmasMode && christmasEnabled && currentUser ? (
+        <main className="flex-1">
+          <ChristmasView
+            onExit={() => setChristmasMode(false)}
+            onScoreUpdated={() => {
+              apiRequest('/auth/me').then(me => setCurrentUser(me.user)).catch(() => {});
+            }}
+          />
+        </main>
+      ) : (
+      /* Main Content Area */
       <main className="flex-1 max-w-5xl mx-auto w-full px-3 sm:px-6 py-6 sm:py-8 space-y-6 sm:space-y-8">
         
         {/* Breadcrumb & Chapter Quick Stepper */}
@@ -323,6 +357,7 @@ export default function App() {
         </section>
 
       </main>
+      )}
 
       {/* Footer */}
       <footer className="mt-12 bg-slate-950 text-stone-400 border-t border-amber-900/30 py-8 px-4 text-center text-xs">
@@ -395,9 +430,10 @@ export default function App() {
       {/* Admin Dashboard Modal */}
       <AdminDashboard
         isOpen={adminModalOpen}
-        onClose={() => { setAdminModalOpen(false); refreshQuizSchedule(); }}
+        onClose={() => { setAdminModalOpen(false); refreshQuizSchedule(); refreshChristmasStatus(); }}
         chapters={chapters}
         onChapterUpdated={handleChapterUpdated}
+        onChristmasUpdated={refreshChristmasStatus}
         initialChapterId={activeChapterId}
       />
 

@@ -19,12 +19,14 @@ import {
   Tv
 } from 'lucide-react';
 import { apiRequest } from '../api';
+import ChristmasAdminPanel from '../christmas/ChristmasAdminPanel';
 
 export default function AdminDashboard({ 
   isOpen, 
   onClose, 
   chapters, 
   onChapterUpdated,
+  onChristmasUpdated,
   initialChapterId = 1
 }) {
   const [activeTab, setActiveTab] = useState('chapters'); // 'chapters', 'questions', 'contestants'
@@ -357,6 +359,14 @@ export default function AdminDashboard({
           >
             <Clock className="w-4 h-4 text-amber-700" />
             <span>مواعيد الامتحان</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('christmas')}
+            className={`w-full sm:w-auto min-w-0 justify-center px-2 sm:px-4 py-2 text-[11px] sm:text-sm text-center leading-tight whitespace-normal sm:whitespace-nowrap font-bold rounded-t-xl transition flex items-center gap-1.5 border-t border-x ${activeTab === 'christmas' ? 'bg-white text-red-800 border-stone-200 -mb-px' : 'bg-transparent text-stone-600 border-transparent hover:text-stone-900'}`}
+          >
+            <span>🎄</span>
+            <span>٧ أيام كريسماس</span>
           </button>
         </div>
 
@@ -715,6 +725,10 @@ export default function AdminDashboard({
                 {scheduleSaving ? 'جارٍ الحفظ...' : 'حفظ المواعيد'}
               </button>
             </form>
+          )}
+
+          {activeTab === 'christmas' && (
+            <ChristmasAdminPanel onChristmasUpdated={onChristmasUpdated} />
           )}
 
         </div>

@@ -8,6 +8,7 @@ const jwt = require('jsonwebtoken');
 const db = require('./db');
 const supabase = require('./supabase');
 const { JWT_SECRET, authenticateToken, requireAuth, requireAdmin } = require('./middleware/auth');
+const { registerChristmasRoutes } = require('./christmas');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -18,7 +19,7 @@ function getLocalUserId(user) {
 }
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '5mb' }));
 app.use(authenticateToken);
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
@@ -237,7 +238,10 @@ function normalizePhone(phone) {
 }
 
 function resetCodesMatch(supplied) {
-  const expected = String(process.env.PASSWORD_RESET_CODE || 'nmk00');
+  const expected = String(process.env.PASSWORD_RESET_CODE || (
+    process.env.NODE_ENV === 'production' ? '' : 'nmk00'
+  ));
+  if (!expected) return false;
   const suppliedBuffer = Buffer.from(String(supplied || ''));
   const expectedBuffer = Buffer.from(expected);
   return suppliedBuffer.length === expectedBuffer.length
@@ -742,7 +746,11 @@ app.post('/api/chapters/:id/quiz/submit', requireAuth, async (req, res) => {
         .select('score, time_spent_seconds, chapter_id')
         .eq('user_id', req.user.id);
 
-      const totalScore = (allUserAttempts || []).reduce((sum, a) => sum + (a.score || 0), 0);
+      const chaptersScore = (allUserAttempts || []).reduce((sum, a) => sum + (a.score || 0), 0);
+      const xmasRow = localUserId
+        ? db.prepare("SELECT COALESCE(SUM(points_awarded), 0) as xmas_score FROM christmas_user_questions WHERE user_id = ? AND status = 'finished'").get(localUserId)
+        : null;
+      const totalScore = chaptersScore + (xmasRow?.xmas_score || 0);
       const totalTime = (allUserAttempts || []).reduce((sum, a) => sum + (a.time_spent_seconds || 0), 0);
       const completedCount = (allUserAttempts || []).length;
       const nextChapter = Math.min(21, chapterId + 1);
@@ -779,7 +787,9 @@ app.post('/api/chapters/:id/quiz/submit', requireAuth, async (req, res) => {
         GROUP BY chapter_id
       `).all(localUserId);
 
-      const totalScore = bestAttempts.reduce((sum, a) => sum + a.best_score, 0);
+      const chaptersScore = bestAttempts.reduce((sum, a) => sum + a.best_score, 0);
+      const xmasRow = db.prepare("SELECT COALESCE(SUM(points_awarded), 0) as xmas_score FROM christmas_user_questions WHERE user_id = ? AND status = 'finished'").get(localUserId);
+      const totalScore = chaptersScore + (xmasRow?.xmas_score || 0);
       const totalTime = bestAttempts.reduce((sum, a) => sum + a.best_time, 0);
       const completedCount = bestAttempts.length;
       const nextChapter = Math.min(21, chapterId + 1);
@@ -1338,6 +1348,8 @@ app.delete('/api/admin/contestants/:userId', requireAdmin, async (req, res) => {
     res.status(500).json({ error: 'تعذر حذف حساب المتسابق' });
   }
 });
+
+registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin, getLocalUserId });
 
 // ==========================================
 // 6. STATIC ASSETS & SPA SERVING

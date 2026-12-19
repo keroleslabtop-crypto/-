@@ -1,11 +1,20 @@
 require('dotenv').config();
 const { createClient } = require('@supabase/supabase-js');
 
+const isProduction = process.env.NODE_ENV === 'production';
 const supabaseUrl = process.env.SUPABASE_URL;
-// Use service_role / secret key for backend if available, fallback to anon
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_KEY;
+const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const supabaseKey = serviceRoleKey || (!isProduction ? process.env.SUPABASE_KEY : null);
 
 let supabase = null;
+
+if (isProduction && (
+  !supabaseUrl
+  || supabaseUrl.includes('your-project-id')
+  || !serviceRoleKey
+)) {
+  throw new Error('Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY before starting the production server.');
+}
 
 if (supabaseUrl && supabaseKey && !supabaseUrl.includes('your-project-id')) {
   supabase = createClient(supabaseUrl, supabaseKey, {

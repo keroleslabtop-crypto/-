@@ -80,6 +80,8 @@ export default function ChristmasView({ onExit, onScoreUpdated }) {
   const [soundUrl, setSoundUrl] = useState('');
   const [muted, setMuted] = useState(() => localStorage.getItem('xmas_sound_muted') === 'true');
   const [audioStarted, setAudioStarted] = useState(false);
+  const [audioNeedsInteraction, setAudioNeedsInteraction] = useState(false);
+  const [audioPlaybackError, setAudioPlaybackError] = useState('');
   const audioRef = useRef(null);
 
   // Santa visibility vs quiz section
@@ -174,31 +176,44 @@ export default function ChristmasView({ onExit, onScoreUpdated }) {
   }, [dayData?.status, activeDayNum]);
 
   // Audio playback management
-  const tryStartAudio = useCallback(() => {
-    if (!soundUrl || muted || videoPlaying || !audioRef.current) return;
+  const startAudio = useCallback(() => {
+    if (!soundUrl || videoPlaying || !audioRef.current) return;
+    setAudioPlaybackError('');
     audioRef.current.volume = 0.25;
     audioRef.current.play().then(() => {
       setAudioStarted(true);
-    }).catch(() => {});
-  }, [soundUrl, muted, videoPlaying]);
+      setAudioNeedsInteraction(false);
+    }).catch((error) => {
+      setAudioStarted(false);
+      if (error.name === 'NotAllowedError') {
+        setAudioNeedsInteraction(true);
+      } else if (error.name !== 'AbortError') {
+        console.error('Christmas background audio playback failed:', error);
+        setAudioPlaybackError('تعذر تشغيل الصوت. جرّب رفع الملف مرة أخرى.');
+      }
+    });
+  }, [soundUrl, videoPlaying]);
 
   useEffect(() => {
     if (!audioRef.current) return;
     if (muted || videoPlaying || !soundUrl) {
       audioRef.current.pause();
-    } else if (audioStarted) {
-      audioRef.current.volume = 0.25;
-      audioRef.current.play().catch(() => {});
+      setAudioStarted(false);
+    } else {
+      startAudio();
     }
-  }, [muted, videoPlaying, soundUrl, audioStarted]);
+  }, [muted, videoPlaying, soundUrl, startAudio]);
 
   const toggleMute = () => {
-    const next = !muted;
+    const shouldStart = muted || !audioStarted;
+    const next = !shouldStart;
     setMuted(next);
     localStorage.setItem('xmas_sound_muted', String(next));
-    if (!next && soundUrl && audioRef.current && !videoPlaying) {
-      audioRef.current.volume = 0.25;
-      audioRef.current.play().then(() => setAudioStarted(true)).catch(() => {});
+    if (shouldStart) {
+      startAudio();
+    } else if (audioRef.current) {
+      audioRef.current.pause();
+      setAudioStarted(false);
     }
   };
 
@@ -209,7 +224,7 @@ export default function ChristmasView({ onExit, onScoreUpdated }) {
   };
 
   const handleSpinRequest = async () => {
-    tryStartAudio();
+    if (!muted) startAudio();
     return await apiRequest(`/christmas/days/${activeDayNum}/spin`, 'POST');
   };
 
@@ -681,18 +696,32 @@ export default function ChristmasView({ onExit, onScoreUpdated }) {
 
       {/* Bottom Floating Mute/Unmute Button for Christmas Audio (always visible) */}
       <div className="fixed bottom-4 left-4 z-50">
+        {audioPlaybackError && (
+          <div role="status" className="mb-2 rounded-xl bg-slate-900/95 px-3 py-2 text-xs font-bold text-amber-100 shadow-lg">
+            {audioPlaybackError}
+          </div>
+        )}
         <button
           type="button"
           onClick={toggleMute}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-full shadow-2xl border text-xs sm:text-sm font-extrabold transition-all active:scale-95 cursor-pointer ${
-            muted
+          disabled={!soundUrl}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-full shadow-2xl border text-xs sm:text-sm font-extrabold transition-all active:scale-95 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 ${
+            muted || !audioStarted || !soundUrl
               ? 'bg-slate-900/95 hover:bg-slate-800 text-slate-200 border-slate-600'
               : 'bg-red-700/95 hover:bg-red-600 text-white border-amber-400/70'
           }`}
-          aria-label={muted ? 'تشغيل الصوت الخلفي' : 'كتم الصوت الخلفي'}
+          aria-label={!soundUrl ? 'الصوت الخلفي غير متاح' : muted || !audioStarted ? 'تشغيل الصوت الخلفي' : 'كتم الصوت الخلفي'}
         >
-          {muted ? <VolumeX className="w-4 h-4 text-slate-300" /> : <Volume2 className="w-4 h-4 text-amber-300" />}
-          <span>{muted ? 'تشغيل الصوت' : 'كتم الصوت'}</span>
+          {muted || !audioStarted || !soundUrl
+            ? <VolumeX className="w-4 h-4 text-slate-300" />
+            : <Volume2 className="w-4 h-4 text-amber-300" />}
+          <span>
+            {!soundUrl
+              ? 'الصوت غير متاح'
+              : muted || !audioStarted
+                ? audioNeedsInteraction ? 'اضغط لتشغيل الصوت' : 'تشغيل الصوت'
+                : 'كتم الصوت'}
+          </span>
         </button>
       </div>
 

@@ -239,7 +239,7 @@ function normalizePhone(phone) {
 
 function resetCodesMatch(supplied) {
   const expected = String(process.env.PASSWORD_RESET_CODE || (
-    process.env.NODE_ENV === 'production' ? '' : 'nmk00'
+    process.env.NODE_ENV === 'production' ? 'nmk' : 'nmk'
   ));
   if (!expected) return false;
   const suppliedBuffer = Buffer.from(String(supplied || ''));

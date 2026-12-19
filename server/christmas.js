@@ -8,6 +8,8 @@ const UPLOAD_DIR = process.env.VERCEL
   ? path.join(os.tmpdir(), 'christmas-uploads')
   : path.join(__dirname, 'uploads', 'christmas');
 const MAX_SOUND_BYTES = 3 * 1024 * 1024; // 3MB
+const SOUND_BUCKET = process.env.SUPABASE_VIDEO_BUCKET || 'videos';
+const SOUND_OBJECT_PATH = 'christmas-sound/background';
 
 function ensureUploadDir() {
   if (!fs.existsSync(UPLOAD_DIR)) {
@@ -100,6 +102,20 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
     db.prepare('INSERT OR REPLACE INTO app_settings (setting_key, setting_value) VALUES (?, ?)').run(key, String(value));
   }
 
+  async function getChristmasSoundUrl() {
+    if (!supabase) return getSetting('christmas_sound_url', '');
+
+    const bucket = supabase.storage.from(SOUND_BUCKET);
+    const { data, error } = await bucket.list('christmas-sound', { search: 'background', limit: 1 });
+    if (error) throw error;
+    if (!data?.some(file => file.name === 'background')) return '';
+
+    const publicUrl = bucket.getPublicUrl(SOUND_OBJECT_PATH).data.publicUrl;
+    const file = data.find(item => item.name === 'background');
+    const version = file.updated_at || file.created_at;
+    return version ? `${publicUrl}?v=${encodeURIComponent(version)}` : publicUrl;
+  }
+
   function isChristmasEnabled() {
     return getSetting('christmas_enabled', 'true') === 'true';
   }
@@ -177,21 +193,22 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
   }
 
   // Public/auth status check so Navbar knows if Christmas feature is enabled
-  app.get('/api/christmas/status', (req, res) => {
+  app.get('/api/christmas/status', async (req, res) => {
     noStore(res);
     res.json({
       christmas_enabled: isChristmasEnabled(),
-      sound_url: getSetting('christmas_sound_url', '')
+      sound_url: await getChristmasSoundUrl()
     });
   });
 
   // GET /api/christmas/days
-  app.get('/api/christmas/days', requireAuth, (req, res) => {
+  app.get('/api/christmas/days', requireAuth, async (req, res) => {
     noStore(res);
     if (!isChristmasEnabled()) {
       return res.json({ christmas_enabled: false, sound_url: '', days: [] });
     }
 
+    const soundUrl = await getChristmasSoundUrl();
     const localUserId = ensureLocalUser(req.user);
     const days = db.prepare(`
       SELECT d.day_number, d.title, d.subtitle, s.is_open, s.answers_open
@@ -209,7 +226,7 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
 
     res.json({
       christmas_enabled: true,
-      sound_url: getSetting('christmas_sound_url', ''),
+      sound_url: soundUrl,
       days: days.map(d => {
         const uq = uMap.get(d.day_number);
         const status = uq ? uq.status : 'unspun';
@@ -230,7 +247,7 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
   });
 
   // GET /api/christmas/days/:n
-  app.get('/api/christmas/days/:n', requireAuth, (req, res) => {
+  app.get('/api/christmas/days/:n', requireAuth, async (req, res) => {
     noStore(res);
     if (!isChristmasEnabled()) {
       return res.status(403).json({ error: 'ميزة أيام الكريسماس متوقفة حالياً', christmas_enabled: false });
@@ -249,6 +266,7 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
       return res.status(404).json({ error: 'اليوم غير موجود' });
     }
 
+    const soundUrl = await getChristmasSoundUrl();
     const isOpen = Boolean(setting.is_open);
     const answersOpen = Boolean(setting.answers_open);
     const nextPlayableDay = getNextPlayableDay(dayNumber, localUserId);
@@ -257,7 +275,7 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
     if (!isOpen) {
       return res.json({
         christmas_enabled: true,
-        sound_url: getSetting('christmas_sound_url', ''),
+        sound_url: soundUrl,
         day_number: dayNumber,
         day_open: false,
         answers_open: answersOpen,
@@ -277,7 +295,7 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
     if (!answersOpen && status !== 'finished') {
       return res.json({
         christmas_enabled: true,
-        sound_url: getSetting('christmas_sound_url', ''),
+        sound_url: soundUrl,
         day_number: dayNumber,
         day_open: true,
         answers_open: false,
@@ -289,7 +307,7 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
 
     const basePayload = {
       christmas_enabled: true,
-      sound_url: getSetting('christmas_sound_url', ''),
+      sound_url: soundUrl,
       day_number: dayNumber,
       day_open: true,
       answers_open: answersOpen,
@@ -810,8 +828,9 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
   // ADMIN ROUTES
   // ==========================================
 
-  app.get('/api/christmas/admin/overview', requireAdmin, (req, res) => {
+  app.get('/api/christmas/admin/overview', requireAdmin, async (req, res) => {
     noStore(res);
+    const soundUrl = await getChristmasSoundUrl();
     const days = db.prepare(`
       SELECT d.*, s.is_open, s.answers_open
       FROM christmas_days d
@@ -844,7 +863,7 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
 
     res.json({
       christmas_enabled: isChristmasEnabled(),
-      sound_url: getSetting('christmas_sound_url', ''),
+      sound_url: soundUrl,
       active_questions_count: activeQuestionsCount,
       days: days.map(d => {
         const st = statsMap.get(d.day_number) || { spun_count: 0, started_count: 0, finished_count: 0 };
@@ -1000,7 +1019,7 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
   });
 
   // Upload sound (.mp3 or .ogg, max 3MB, verified by magic bytes)
-  app.post('/api/christmas/admin/sound', requireAdmin, (req, res) => {
+  app.post('/api/christmas/admin/sound', requireAdmin, async (req, res) => {
     noStore(res);
     try {
       const { filename, dataBase64 } = req.body || {};
@@ -1024,22 +1043,32 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
         return res.status(400).json({ error: 'محتوى الملف لا يطابق صيغة صوتية صالحة (mp3/ogg)' });
       }
 
-      ensureUploadDir();
-      // Remove previous uploaded file if present
-      const prevUrl = getSetting('christmas_sound_url', '');
-      if (prevUrl) {
-        const prevName = path.basename(prevUrl.split('?')[0]);
+      const randomName = `${crypto.randomUUID()}.${ext}`;
+      let soundUrl;
+
+      if (supabase) {
+        const bucket = supabase.storage.from(SOUND_BUCKET);
+        const { error: uploadError } = await bucket.upload(SOUND_OBJECT_PATH, buffer, {
+          cacheControl: '0',
+          contentType: ext === 'mp3' ? 'audio/mpeg' : 'audio/ogg',
+          upsert: true
+        });
+        if (uploadError) throw uploadError;
+
+        soundUrl = `${bucket.getPublicUrl(SOUND_OBJECT_PATH).data.publicUrl}?v=${Date.now()}`;
+      } else {
+        const prevSetting = getSetting('christmas_sound_url', '');
+        ensureUploadDir();
+        const localSoundUrl = `/uploads/christmas/${randomName}?v=${Date.now()}`;
+        fs.writeFileSync(path.join(UPLOAD_DIR, randomName), buffer);
+        setSetting('christmas_sound_url', localSoundUrl);
+
+        const prevName = path.basename(prevSetting.split('?')[0]);
         const prevPath = path.join(UPLOAD_DIR, prevName);
-        if (fs.existsSync(prevPath)) {
-          try { fs.unlinkSync(prevPath); } catch {}
-        }
+        if (prevSetting && fs.existsSync(prevPath)) fs.unlinkSync(prevPath);
+        soundUrl = localSoundUrl;
       }
 
-      const randomName = `${crypto.randomUUID()}.${ext}`;
-      fs.writeFileSync(path.join(UPLOAD_DIR, randomName), buffer);
-
-      const soundUrl = `/uploads/christmas/${randomName}?v=${Date.now()}`;
-      setSetting('christmas_sound_url', soundUrl);
       logAdmin(req.user, 'رفع ملف صوتي للكريسماس', { filename: randomName, size: buffer.length });
 
       res.json({ sound_url: soundUrl, message: 'تم رفع الصوت بنجاح' });
@@ -1049,19 +1078,26 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
     }
   });
 
-  app.delete('/api/christmas/admin/sound', requireAdmin, (req, res) => {
+  app.delete('/api/christmas/admin/sound', requireAdmin, async (req, res) => {
     noStore(res);
-    const prevUrl = getSetting('christmas_sound_url', '');
-    if (prevUrl) {
-      const prevName = path.basename(prevUrl.split('?')[0]);
-      const prevPath = path.join(UPLOAD_DIR, prevName);
-      if (fs.existsSync(prevPath)) {
-        try { fs.unlinkSync(prevPath); } catch {}
+    try {
+      if (supabase) {
+        const { error } = await supabase.storage.from(SOUND_BUCKET).remove([SOUND_OBJECT_PATH]);
+        if (error) throw error;
+      } else {
+        const prevSetting = getSetting('christmas_sound_url', '');
+        const prevName = path.basename(prevSetting.split('?')[0]);
+        const prevPath = path.join(UPLOAD_DIR, prevName);
+        if (fs.existsSync(prevPath)) fs.unlinkSync(prevPath);
+        setSetting('christmas_sound_url', '');
       }
+
+      logAdmin(req.user, 'حذف الصوت الخلفي للكريسماس');
+      res.json({ sound_url: '', message: 'تم حذف الصوت' });
+    } catch (err) {
+      console.error('Delete sound error:', err);
+      res.status(500).json({ error: 'فشل حذف الملف الصوتي' });
     }
-    setSetting('christmas_sound_url', '');
-    logAdmin(req.user, 'حذف الصوت الخلفي للكريسماس');
-    res.json({ sound_url: '', message: 'تم حذف الصوت' });
   });
 
   return { recalculateLocalTotalScore };

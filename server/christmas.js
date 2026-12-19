@@ -102,6 +102,307 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
     db.prepare('INSERT OR REPLACE INTO app_settings (setting_key, setting_value) VALUES (?, ?)').run(key, String(value));
   }
 
+  function getLocalChristmasConfig() {
+    const days = db.prepare(`
+      SELECT d.day_number, d.title, d.subtitle, d.text_content, d.video_url, d.video_title,
+             s.is_open, s.answers_open
+      FROM christmas_days d
+      JOIN christmas_day_settings s ON s.day_number = d.day_number
+      ORDER BY d.day_number ASC
+    `).all();
+    const questions = db.prepare('SELECT * FROM christmas_questions ORDER BY id ASC').all().map(question => ({
+      id: question.id,
+      day_number: question.day_number,
+      text: question.text,
+      options: JSON.parse(question.options_json),
+      correct_option_id: question.correct_option_id,
+      points: question.points,
+      is_active: Boolean(question.is_active)
+    }));
+
+    return normalizeChristmasConfig({
+      christmas_enabled: isChristmasEnabled(),
+      days: days.map(day => ({
+        ...day,
+        is_open: Boolean(day.is_open),
+        answers_open: Boolean(day.answers_open)
+      })),
+      questions
+    });
+  }
+
+  function normalizeChristmasConfig(rawConfig) {
+    if (!rawConfig || typeof rawConfig !== 'object' || typeof rawConfig.christmas_enabled !== 'boolean') {
+      throw new Error('إعدادات الكريسماس غير صالحة');
+    }
+    if (!Array.isArray(rawConfig.days) || rawConfig.days.length !== 7 || !Array.isArray(rawConfig.questions)) {
+      throw new Error('يجب حفظ إعدادات الأيام السبعة وبنك الأسئلة معاً');
+    }
+
+    const daysByNumber = new Map();
+    for (const rawDay of rawConfig.days) {
+      const dayNumber = parseDayNumber(rawDay?.day_number);
+      if (!dayNumber || daysByNumber.has(dayNumber)) throw new Error('بيانات أحد أيام الكريسماس غير صالحة');
+      const title = String(rawDay.title || '').trim();
+      const textContent = String(rawDay.text_content || '');
+      if (!title || !textContent.trim()) throw new Error(`عنوان ونص اليوم ${dayNumber} مطلوبان`);
+      if (typeof rawDay.is_open !== 'boolean' || typeof rawDay.answers_open !== 'boolean') {
+        throw new Error(`إعدادات فتح اليوم ${dayNumber} غير صالحة`);
+      }
+      daysByNumber.set(dayNumber, {
+        day_number: dayNumber,
+        title,
+        subtitle: String(rawDay.subtitle || '').trim(),
+        text_content: textContent,
+        video_url: String(rawDay.video_url || '').trim(),
+        video_title: String(rawDay.video_title || '').trim(),
+        is_open: rawDay.is_open,
+        answers_open: rawDay.answers_open
+      });
+    }
+    if (daysByNumber.size !== 7) throw new Error('يجب حفظ الأيام السبعة كاملة');
+
+    const usedIds = new Set();
+    const questions = rawConfig.questions.map(rawQuestion => {
+      const rawId = Number(rawQuestion?.id);
+      const hasProvidedId = Number.isSafeInteger(rawId) && rawId > 0;
+      let id = hasProvidedId ? rawId : Date.now() * 1000 + crypto.randomInt(1000);
+      if (hasProvidedId && usedIds.has(id)) throw new Error('يوجد أكثر من سؤال له نفس المعرّف');
+      while (usedIds.has(id)) id += 1;
+      usedIds.add(id);
+
+      const dayNumber = rawQuestion.day_number === null || rawQuestion.day_number === undefined || rawQuestion.day_number === ''
+        ? null
+        : parseDayNumber(rawQuestion.day_number);
+      const text = String(rawQuestion.text || '').trim();
+      const options = Array.isArray(rawQuestion.options)
+        ? rawQuestion.options.map((option, index) => ({
+          id: String(option?.id || ['a', 'b', 'c', 'd'][index] || ''),
+          text: String(option?.text || '').trim()
+        }))
+        : [];
+      const points = Number(rawQuestion.points);
+      const correctOptionId = String(rawQuestion.correct_option_id || '');
+
+      if ((rawQuestion.day_number !== null && rawQuestion.day_number !== undefined && rawQuestion.day_number !== '' && !dayNumber)
+        || !text
+        || options.length !== 4
+        || options.some(option => !option.id || !option.text)
+        || new Set(options.map(option => option.id)).size !== 4
+        || !options.some(option => option.id === correctOptionId)
+        || !Number.isInteger(points)
+        || points < 1) {
+        throw new Error('بيانات أحد أسئلة الكريسماس غير صالحة');
+      }
+
+      return {
+        id,
+        day_number: dayNumber,
+        text,
+        options,
+        correct_option_id: correctOptionId,
+        points,
+        is_active: rawQuestion.is_active !== false
+      };
+    });
+
+    if (new Set(questions.map(question => question.id)).size !== questions.length) {
+      throw new Error('يوجد أكثر من سؤال له نفس المعرّف');
+    }
+
+    return {
+      christmas_enabled: rawConfig.christmas_enabled,
+      days: [...daysByNumber.values()].sort((a, b) => a.day_number - b.day_number),
+      questions
+    };
+  }
+
+  function keepQuestionsUsedByContestants(config) {
+    const includedIds = new Set(config.questions.map(question => question.id));
+    const existingQuestions = db.prepare('SELECT * FROM christmas_questions').all();
+    for (const question of existingQuestions) {
+      if (includedIds.has(question.id)) continue;
+      const usage = db.prepare('SELECT COUNT(*) AS count FROM christmas_user_questions WHERE question_id = ?').get(question.id);
+      if (!usage?.count) continue;
+
+      config.questions.push({
+        id: question.id,
+        day_number: question.day_number,
+        text: question.text,
+        options: JSON.parse(question.options_json),
+        correct_option_id: question.correct_option_id,
+        points: question.points,
+        is_active: false
+      });
+      includedIds.add(question.id);
+    }
+    return config;
+  }
+
+  function applyChristmasConfigToLocalDb(config) {
+    const requestedIds = new Set(config.questions.map(question => question.id));
+    const apply = db.transaction(() => {
+      setSetting('christmas_enabled', config.christmas_enabled ? 'true' : 'false');
+
+      const upsertDay = db.prepare(`
+        INSERT INTO christmas_days (day_number, title, subtitle, text_content, video_url, video_title, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(day_number) DO UPDATE SET
+          title = excluded.title,
+          subtitle = excluded.subtitle,
+          text_content = excluded.text_content,
+          video_url = excluded.video_url,
+          video_title = excluded.video_title,
+          updated_at = CURRENT_TIMESTAMP
+      `);
+      const upsertDaySettings = db.prepare(`
+        INSERT INTO christmas_day_settings (day_number, is_open, answers_open, updated_at)
+        VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(day_number) DO UPDATE SET
+          is_open = excluded.is_open,
+          answers_open = excluded.answers_open,
+          updated_at = CURRENT_TIMESTAMP
+      `);
+      for (const day of config.days) {
+        upsertDay.run(day.day_number, day.title, day.subtitle, day.text_content, day.video_url, day.video_title);
+        upsertDaySettings.run(day.day_number, day.is_open ? 1 : 0, day.answers_open ? 1 : 0);
+      }
+
+      const removeQuestion = db.prepare('DELETE FROM christmas_questions WHERE id = ?');
+      const disableQuestion = db.prepare('UPDATE christmas_questions SET is_active = 0 WHERE id = ?');
+      for (const question of db.prepare('SELECT id FROM christmas_questions').all()) {
+        if (requestedIds.has(question.id)) continue;
+        const usage = db.prepare('SELECT COUNT(*) AS count FROM christmas_user_questions WHERE question_id = ?').get(question.id);
+        if (usage?.count) disableQuestion.run(question.id);
+        else removeQuestion.run(question.id);
+      }
+
+      const upsertQuestion = db.prepare(`
+        INSERT INTO christmas_questions (id, day_number, text, options_json, correct_option_id, points, is_active)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          day_number = excluded.day_number,
+          text = excluded.text,
+          options_json = excluded.options_json,
+          correct_option_id = excluded.correct_option_id,
+          points = excluded.points,
+          is_active = excluded.is_active
+      `);
+      for (const question of config.questions) {
+        upsertQuestion.run(
+          question.id,
+          question.day_number,
+          question.text,
+          JSON.stringify(question.options),
+          question.correct_option_id,
+          question.points,
+          question.is_active ? 1 : 0
+        );
+      }
+    });
+    apply();
+  }
+
+  function christmasConfigStorageError(error) {
+    if (['PGRST205', '42P01'].includes(error?.code)) {
+      return 'جدول إعدادات الكريسماس غير موجود في Supabase. شغّل supabase_migrations/20261219_christmas_admin_config.sql في SQL Editor ثم أعد المحاولة.';
+    }
+    if (error?.code === '42501') {
+      return 'لا توجد صلاحية لحفظ إعدادات الكريسماس. تأكد من ضبط SUPABASE_SERVICE_ROLE_KEY في Vercel.';
+    }
+    if (error?.code === 'CHRISTMAS_STORE_UNCONFIGURED') {
+      return 'قاعدة البيانات الدائمة غير مضبوطة على Vercel. أضف إعدادات Supabase إلى Environment Variables.';
+    }
+    return null;
+  }
+
+  let appliedConfigVersion = null;
+  async function storeChristmasConfig(config) {
+    if (process.env.VERCEL && !supabase) {
+      const error = new Error('Persistent Christmas storage is not configured.');
+      error.code = 'CHRISTMAS_STORE_UNCONFIGURED';
+      throw error;
+    }
+    let updatedAt = null;
+    if (supabase) {
+      updatedAt = new Date().toISOString();
+      const { error } = await supabase.from('christmas_admin_config').upsert({
+        id: 1,
+        config_json: config,
+        updated_at: updatedAt
+      }, { onConflict: 'id' });
+      if (error) throw error;
+    }
+    applyChristmasConfigToLocalDb(config);
+    if (updatedAt) appliedConfigVersion = updatedAt;
+  }
+
+  app.use('/api/christmas', async (req, res, next) => {
+    if (!supabase) {
+      if (process.env.VERCEL) {
+        const error = new Error('Persistent Christmas storage is not configured.');
+        error.code = 'CHRISTMAS_STORE_UNCONFIGURED';
+        return res.status(503).json({ error: christmasConfigStorageError(error) });
+      }
+      req.christmasConfigStorage = 'local';
+      return next();
+    }
+
+    try {
+      const { data, error } = await supabase
+        .from('christmas_admin_config')
+        .select('config_json, updated_at')
+        .eq('id', 1)
+        .maybeSingle();
+      if (error) throw error;
+
+      let config;
+      let version;
+      if (data) {
+        config = normalizeChristmasConfig(data.config_json);
+        version = data.updated_at || JSON.stringify(config);
+      } else {
+        config = getLocalChristmasConfig();
+        const createdAt = new Date().toISOString();
+        const { error: insertError } = await supabase.from('christmas_admin_config').insert({
+          id: 1,
+          config_json: config,
+          updated_at: createdAt
+        });
+        if (insertError && insertError.code !== '23505') throw insertError;
+        version = insertError ? null : createdAt;
+        if (insertError) {
+          const { data: latest, error: latestError } = await supabase
+            .from('christmas_admin_config')
+            .select('config_json, updated_at')
+            .eq('id', 1)
+            .single();
+          if (latestError) throw latestError;
+          config = normalizeChristmasConfig(latest.config_json);
+          version = latest.updated_at || JSON.stringify(config);
+        }
+      }
+
+      if (version !== appliedConfigVersion) {
+        config = keepQuestionsUsedByContestants(config);
+        applyChristmasConfigToLocalDb(config);
+        appliedConfigVersion = version;
+      }
+      req.christmasConfigStorage = 'supabase';
+      next();
+    } catch (error) {
+      console.error('Christmas config load error:', error);
+      if (['PGRST205', '42P01'].includes(error?.code)) {
+        req.christmasConfigStorage = 'unavailable';
+        return next();
+      }
+      const storageMessage = christmasConfigStorageError(error);
+      res.status(storageMessage ? 503 : 500).json({
+        error: storageMessage || 'تعذر تحميل إعدادات الكريسماس من قاعدة البيانات'
+      });
+    }
+  });
+
   async function getChristmasSoundUrl() {
     if (!supabase) return getSetting('christmas_sound_url', '');
 
@@ -828,6 +1129,31 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
   // ADMIN ROUTES
   // ==========================================
 
+  app.put('/api/christmas/admin/settings', requireAdmin, async (req, res) => {
+    noStore(res);
+    let config;
+    try {
+      config = keepQuestionsUsedByContestants(normalizeChristmasConfig(req.body?.config));
+    } catch (error) {
+      return res.status(400).json({ error: error.message || 'إعدادات الكريسماس غير صالحة' });
+    }
+
+    try {
+      await storeChristmasConfig(config);
+      logAdmin(req.user, 'حفظ إعدادات الكريسماس');
+      res.json({
+        message: 'تم حفظ جميع إعدادات الكريسماس في قاعدة البيانات',
+        config_storage: supabase ? 'supabase' : 'local'
+      });
+    } catch (error) {
+      console.error('Christmas config save error:', error);
+      const storageMessage = christmasConfigStorageError(error);
+      res.status(storageMessage ? 503 : 500).json({
+        error: storageMessage || 'تعذر حفظ إعدادات الكريسماس في قاعدة البيانات'
+      });
+    }
+  });
+
   app.get('/api/christmas/admin/overview', requireAdmin, async (req, res) => {
     noStore(res);
     const soundUrl = await getChristmasSoundUrl();
@@ -863,6 +1189,7 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
 
     res.json({
       christmas_enabled: isChristmasEnabled(),
+      config_storage: req.christmasConfigStorage || (supabase ? 'supabase' : 'local'),
       sound_url: soundUrl,
       active_questions_count: activeQuestionsCount,
       days: days.map(d => {
@@ -881,23 +1208,35 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
     });
   });
 
-  app.put('/api/christmas/admin/enabled', requireAdmin, (req, res) => {
+  app.put('/api/christmas/admin/enabled', requireAdmin, async (req, res) => {
     noStore(res);
     const enabled = Boolean(req.body?.enabled);
     setSetting('christmas_enabled', enabled ? 'true' : 'false');
+    try {
+      await storeChristmasConfig(keepQuestionsUsedByContestants(getLocalChristmasConfig()));
+    } catch (error) {
+      console.error('Christmas feature toggle save error:', error);
+      return res.status(503).json({ error: christmasConfigStorageError(error) || 'تعذر حفظ إعدادات الكريسماس' });
+    }
     logAdmin(req.user, enabled ? 'تفعيل ميزة الكريسماس' : 'إيقاف ميزة الكريسماس', { enabled });
     res.json({ christmas_enabled: enabled });
   });
 
-  app.put('/api/christmas/admin/days/bulk-answers', requireAdmin, (req, res) => {
+  app.put('/api/christmas/admin/days/bulk-answers', requireAdmin, async (req, res) => {
     noStore(res);
     const answersOpen = Boolean(req.body?.answers_open);
     db.prepare('UPDATE christmas_day_settings SET answers_open = ?, updated_at = CURRENT_TIMESTAMP').run(answersOpen ? 1 : 0);
+    try {
+      await storeChristmasConfig(keepQuestionsUsedByContestants(getLocalChristmasConfig()));
+    } catch (error) {
+      console.error('Christmas bulk answers save error:', error);
+      return res.status(503).json({ error: christmasConfigStorageError(error) || 'تعذر حفظ إعدادات الكريسماس' });
+    }
     logAdmin(req.user, answersOpen ? 'تشغيل الحل لكل الأيام السبعة' : 'إيقاف الحل لكل الأيام السبعة', { answers_open: answersOpen });
     res.json({ answers_open: answersOpen });
   });
 
-  app.put('/api/christmas/admin/days/:n', requireAdmin, (req, res) => {
+  app.put('/api/christmas/admin/days/:n', requireAdmin, async (req, res) => {
     noStore(res);
     const dayNumber = parseDayNumber(req.params.n);
     if (!dayNumber) return res.status(400).json({ error: 'رقم اليوم غير صحيح' });
@@ -941,10 +1280,16 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
       logAdmin(req.user, `تحديث محتوى اليوم ${dayNumber}`, { day_number: dayNumber });
     }
 
+    try {
+      await storeChristmasConfig(keepQuestionsUsedByContestants(getLocalChristmasConfig()));
+    } catch (error) {
+      console.error('Christmas day settings save error:', error);
+      return res.status(503).json({ error: christmasConfigStorageError(error) || 'تعذر حفظ إعدادات الكريسماس' });
+    }
     res.json({ message: 'تم التحديث بنجاح' });
   });
 
-  app.post('/api/christmas/admin/questions', requireAdmin, (req, res) => {
+  app.post('/api/christmas/admin/questions', requireAdmin, async (req, res) => {
     noStore(res);
     const { day_number, text, options, correct_option_id, points, is_active } = req.body || {};
     const dayNum = day_number ? parseDayNumber(day_number) : null;
@@ -970,11 +1315,17 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(dayNum, String(text).trim(), JSON.stringify(cleanOptions), correct_option_id, Number(points) || 10, is_active === false ? 0 : 1);
 
+    try {
+      await storeChristmasConfig(keepQuestionsUsedByContestants(getLocalChristmasConfig()));
+    } catch (error) {
+      console.error('Christmas question save error:', error);
+      return res.status(503).json({ error: christmasConfigStorageError(error) || 'تعذر حفظ إعدادات الكريسماس' });
+    }
     logAdmin(req.user, 'إضافة سؤال كريسماس جديد', { question_id: info.lastInsertRowid, day_number: dayNum });
     res.json({ id: info.lastInsertRowid, message: 'تمت إضافة السؤال بنجاح' });
   });
 
-  app.put('/api/christmas/admin/questions/:id', requireAdmin, (req, res) => {
+  app.put('/api/christmas/admin/questions/:id', requireAdmin, async (req, res) => {
     noStore(res);
     const qId = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM christmas_questions WHERE id = ?').get(qId);
@@ -1000,20 +1351,38 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
       qId
     );
 
+    try {
+      await storeChristmasConfig(keepQuestionsUsedByContestants(getLocalChristmasConfig()));
+    } catch (error) {
+      console.error('Christmas question update error:', error);
+      return res.status(503).json({ error: christmasConfigStorageError(error) || 'تعذر حفظ إعدادات الكريسماس' });
+    }
     logAdmin(req.user, `تعديل سؤال كريسماس #${qId}`, { question_id: qId });
     res.json({ message: 'تم تعديل السؤال بنجاح' });
   });
 
-  app.delete('/api/christmas/admin/questions/:id', requireAdmin, (req, res) => {
+  app.delete('/api/christmas/admin/questions/:id', requireAdmin, async (req, res) => {
     noStore(res);
     const qId = Number(req.params.id);
     const used = db.prepare('SELECT COUNT(*) as cnt FROM christmas_user_questions WHERE question_id = ?').get(qId);
     if (used && used.cnt > 0) {
       db.prepare('UPDATE christmas_questions SET is_active = 0 WHERE id = ?').run(qId);
+      try {
+        await storeChristmasConfig(keepQuestionsUsedByContestants(getLocalChristmasConfig()));
+      } catch (error) {
+        console.error('Christmas question disable error:', error);
+        return res.status(503).json({ error: christmasConfigStorageError(error) || 'تعذر حفظ إعدادات الكريسماس' });
+      }
       logAdmin(req.user, `تعطيل سؤال كريسماس #${qId} (مستخدم مسبقاً)`, { question_id: qId });
       return res.json({ message: 'تم تعطيل السؤال لأنه مخصص لمتسابقين سابقين' });
     }
     db.prepare('DELETE FROM christmas_questions WHERE id = ?').run(qId);
+    try {
+      await storeChristmasConfig(keepQuestionsUsedByContestants(getLocalChristmasConfig()));
+    } catch (error) {
+      console.error('Christmas question delete error:', error);
+      return res.status(503).json({ error: christmasConfigStorageError(error) || 'تعذر حفظ إعدادات الكريسماس' });
+    }
     logAdmin(req.user, `حذف سؤال كريسماس #${qId}`, { question_id: qId });
     res.json({ message: 'تم حذف السؤال' });
   });

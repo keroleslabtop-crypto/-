@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Check, Plus, Trash2, Upload, Power, Save } from 'lucide-react';
+import { AlertTriangle, Plus, Trash2, Upload, Power, Save } from 'lucide-react';
 import { apiRequest } from '../api';
 
 export default function ChristmasAdminPanel({ onChristmasUpdated }) {
   const [overview, setOverview] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [soundDraft, setSoundDraft] = useState(null);
   const [msg, setMsg] = useState({ text: '', type: '' });
 
   // Edit day content modal/inline
@@ -23,8 +26,10 @@ export default function ChristmasAdminPanel({ onChristmasUpdated }) {
     try {
       const data = await apiRequest('/christmas/admin/overview');
       setOverview(data);
+      return data;
     } catch (err) {
       setMsg({ text: err.message, type: 'error' });
+      return null;
     } finally {
       setLoading(false);
     }
@@ -36,77 +41,62 @@ export default function ChristmasAdminPanel({ onChristmasUpdated }) {
 
   const notify = (text, type = 'success') => {
     setMsg({ text, type });
-    if (onChristmasUpdated) onChristmasUpdated();
+    if (type === 'success' && onChristmasUpdated) onChristmasUpdated();
   };
 
   const handleToggleFeature = async () => {
     const next = !overview.christmas_enabled;
     if (!next && !window.confirm('هل أنت متأكد من إيقاف ميزة الكريسماس بالكامل؟')) return;
-    try {
-      await apiRequest('/christmas/admin/enabled', 'PUT', { enabled: next });
-      await loadOverview();
-      notify(next ? 'تم تفعيل ميزة الكريسماس' : 'تم إيقاف ميزة الكريسماس');
-    } catch (err) {
-      notify(err.message, 'error');
-    }
+    setOverview(current => ({ ...current, christmas_enabled: next }));
+    setDirty(true);
   };
 
   const handleToggleDayOpen = async (day) => {
     const next = !day.is_open;
     if (!next && !window.confirm(`هل أنت متأكد من قفل صفحة اليوم ${day.day_number}؟`)) return;
-    try {
-      await apiRequest(`/christmas/admin/days/${day.day_number}`, 'PUT', { is_open: next });
-      await loadOverview();
-      notify(next ? `تم فتح اليوم ${day.day_number}` : `تم قفل اليوم ${day.day_number}`);
-    } catch (err) {
-      notify(err.message, 'error');
-    }
+    setOverview(current => ({
+      ...current,
+      days: current.days.map(item => item.day_number === day.day_number ? { ...item, is_open: next } : item)
+    }));
+    setDirty(true);
   };
 
   const handleToggleDayAnswers = async (day) => {
     const next = !day.answers_open;
     if (!next && !window.confirm('ده هيمنع كل اللي لسه ماخلصش من الحل. متأكد؟')) return;
-    try {
-      await apiRequest(`/christmas/admin/days/${day.day_number}`, 'PUT', { answers_open: next });
-      await loadOverview();
-      notify(next ? `تم تشغيل الحل لليوم ${day.day_number}` : `تم إيقاف الحل لليوم ${day.day_number}`);
-    } catch (err) {
-      notify(err.message, 'error');
-    }
+    setOverview(current => ({
+      ...current,
+      days: current.days.map(item => item.day_number === day.day_number ? { ...item, answers_open: next } : item)
+    }));
+    setDirty(true);
   };
 
   const handleBulkAnswers = async (answersOpen) => {
     if (!answersOpen && !window.confirm('ده هيمنع كل اللي لسه ماخلصش في السبعة أيام من الحل. متأكد؟')) return;
-    try {
-      await apiRequest('/christmas/admin/days/bulk-answers', 'PUT', { answers_open: answersOpen });
-      await loadOverview();
-      notify(answersOpen ? 'تم تشغيل الحل لكل السبعة أيام' : 'تم إيقاف الحل لكل السبعة أيام');
-    } catch (err) {
-      notify(err.message, 'error');
-    }
+    setOverview(current => ({
+      ...current,
+      days: current.days.map(day => ({ ...day, answers_open: answersOpen }))
+    }));
+    setDirty(true);
   };
 
   const handleSaveDayContent = async (e) => {
     e.preventDefault();
     if (!editingDay) return;
-    try {
-      await apiRequest(`/christmas/admin/days/${editingDay.day_number}`, 'PUT', {
-        title: editingDay.title,
-        subtitle: editingDay.subtitle,
-        text_content: editingDay.text_content,
-        video_url: editingDay.video_url,
-        video_title: editingDay.video_title
-      });
-      setEditingDay(null);
-      await loadOverview();
-      notify(`تم حفظ محتوى اليوم ${editingDay.day_number}`);
-    } catch (err) {
-      notify(err.message, 'error');
-    }
+    setOverview(current => ({
+      ...current,
+      days: current.days.map(day => day.day_number === editingDay.day_number
+        ? { ...day, ...editingDay }
+        : day)
+    }));
+    setEditingDay(null);
+    setDirty(true);
+    setMsg({ text: 'تم تسجيل التعديل مؤقتاً. اضغط «حفظ كل التعديلات» لحفظه في سوبابيز.', type: 'success' });
   };
 
   const handleSoundUpload = (e) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     if (file.size > 3 * 1024 * 1024) {
       notify('حجم الملف يجب ألا يتجاوز ٣ ميجابايت', 'error');
@@ -114,68 +104,160 @@ export default function ChristmasAdminPanel({ onChristmasUpdated }) {
     }
     const reader = new FileReader();
     reader.onload = async () => {
-      try {
-        await apiRequest('/christmas/admin/sound', 'POST', {
-          filename: file.name,
-          dataBase64: reader.result
-        });
-        await loadOverview();
-        notify('تم رفع الملف الصوتي بنجاح');
-      } catch (err) {
-        notify(err.message, 'error');
+      if (typeof reader.result !== 'string') {
+        notify('تعذر قراءة الملف الصوتي', 'error');
+        return;
       }
+      setSoundDraft({ action: 'upload', filename: file.name, dataBase64: reader.result });
+      setMsg({ text: 'الملف جاهز. اضغط «حفظ كل التعديلات» لرفعه وحفظه.', type: 'success' });
     };
+    reader.onerror = () => notify('تعذر قراءة الملف الصوتي', 'error');
     reader.readAsDataURL(file);
   };
 
   const handleDeleteSound = async () => {
-    try {
-      await apiRequest('/christmas/admin/sound', 'DELETE');
-      await loadOverview();
-      notify('تم حذف الصوت');
-    } catch (err) {
-      notify(err.message, 'error');
-    }
+    if (!window.confirm('هل تريد حذف الصوت الخلفي عند حفظ التعديلات؟')) return;
+    setSoundDraft({ action: 'delete' });
+    setMsg({ text: 'سيتم حذف الصوت عند الضغط على «حفظ كل التعديلات».', type: 'success' });
   };
 
   const handleAddQuestion = async (e) => {
     e.preventDefault();
-    try {
-      const ids = ['a', 'b', 'c', 'd'];
-      await apiRequest('/christmas/admin/questions', 'POST', {
-        day_number: Number(qDayNumber),
-        text: qText,
-        options: qOpts.map((t, i) => ({ id: ids[i], text: t })),
-        correct_option_id: qCorrect,
-        points: Number(qPoints) || 10,
-        is_active: true
-      });
-      setQText('');
-      setQOpts(['', '', '', '']);
-      setQCorrect('a');
-      await loadOverview();
-      notify('تمت إضافة السؤال بنجاح');
-    } catch (err) {
-      notify(err.message, 'error');
-    }
+    const ids = ['a', 'b', 'c', 'd'];
+    const question = {
+      id: `draft-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      day_number: Number(qDayNumber),
+      text: qText.trim(),
+      options: qOpts.map((text, index) => ({ id: ids[index], text: text.trim() })),
+      correct_option_id: qCorrect,
+      points: Number(qPoints) || 10,
+      is_active: true
+    };
+    setOverview(current => ({ ...current, questions: [question, ...current.questions] }));
+    setQText('');
+    setQOpts(['', '', '', '']);
+    setQCorrect('a');
+    setDirty(true);
   };
 
   const handleDeleteQuestion = async (id) => {
+    setOverview(current => ({
+      ...current,
+      questions: current.questions.filter(question => question.id !== id)
+    }));
+    setDirty(true);
+  };
+
+  const handleSaveAll = async () => {
+    if (!overview || saving) return;
+    const days = overview.days.map(day => {
+      const currentDay = editingDay?.day_number === day.day_number ? { ...day, ...editingDay } : day;
+      return {
+        day_number: currentDay.day_number,
+        title: currentDay.title,
+        subtitle: currentDay.subtitle || '',
+        text_content: currentDay.text_content,
+        video_url: currentDay.video_url || '',
+        video_title: currentDay.video_title || '',
+        is_open: Boolean(currentDay.is_open),
+        answers_open: Boolean(currentDay.answers_open)
+      };
+    });
+    const config = {
+      christmas_enabled: Boolean(overview.christmas_enabled),
+      days,
+      questions: overview.questions.map(question => ({
+        id: question.id,
+        day_number: question.day_number ?? null,
+        text: question.text,
+        options: question.options,
+        correct_option_id: question.correct_option_id,
+        points: Number(question.points),
+        is_active: Boolean(question.is_active)
+      }))
+    };
+
+    setSaving(true);
     try {
-      const res = await apiRequest(`/christmas/admin/questions/${id}`, 'DELETE');
-      await loadOverview();
-      notify(res.message);
+      const saveResult = await apiRequest('/christmas/admin/settings', 'PUT', { config });
+      setDirty(false);
+
+      try {
+        if (soundDraft?.action === 'upload') {
+          await apiRequest('/christmas/admin/sound', 'POST', {
+            filename: soundDraft.filename,
+            dataBase64: soundDraft.dataBase64
+          });
+        } else if (soundDraft?.action === 'delete') {
+          await apiRequest('/christmas/admin/sound', 'DELETE');
+        }
+      } catch (soundError) {
+        await loadOverview();
+        notify(`تم حفظ الإعدادات، لكن تعذر حفظ تغيير الصوت: ${soundError.message}`, 'error');
+        return;
+      }
+
+      const refreshed = await loadOverview();
+      if (!refreshed) {
+        setDirty(true);
+        throw new Error('تم الحفظ لكن تعذر إعادة تحميل الإعدادات. حدّث الصفحة للتحقق منها.');
+      }
+      setEditingDay(null);
+      setSoundDraft(null);
+      setDirty(false);
+      notify(
+        saveResult.config_storage === 'supabase'
+          ? 'تم حفظ كل تعديلات الكريسماس في سوبابيز'
+          : 'تم الحفظ محلياً فقط؛ هذا التشغيل غير مرتبط بسوبابيز',
+        saveResult.config_storage === 'supabase' ? 'success' : 'error'
+      );
     } catch (err) {
       notify(err.message, 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
-  if (loading || !overview) {
+  const activeQuestionCount = overview?.questions?.filter(question => question.is_active).length || 0;
+  const hasUnsavedChanges = dirty || Boolean(soundDraft) || Boolean(editingDay);
+
+  if (loading) {
     return <div className="p-8 text-center text-stone-500 font-bold">جاري تحميل إعدادات الكريسماس...</div>;
+  }
+  if (!overview) {
+    return (
+      <div className="p-8 text-center text-red-700 font-bold space-y-3">
+        <div>{msg.text || 'تعذر تحميل إعدادات الكريسماس'}</div>
+        <button type="button" onClick={loadOverview} className="px-4 py-2 rounded-xl bg-stone-800 text-white text-sm cursor-pointer">
+          إعادة المحاولة
+        </button>
+      </div>
+    );
   }
 
   return (
-    <div className="space-y-6">
+    <div className={`space-y-6 ${saving ? 'pointer-events-none opacity-70' : ''}`} aria-busy={saving}>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 p-4">
+        <div className="text-sm font-bold text-red-950">
+          {overview.config_storage === 'unavailable'
+            ? 'جدول إعدادات الكريسماس غير موجود في سوبابيز. شغّل ملف الترحيل قبل الحفظ.'
+            : hasUnsavedChanges
+              ? `لديك تعديلات غير محفوظة. اضغط حفظ لتخزينها في ${overview.config_storage === 'supabase' ? 'سوبابيز' : 'قاعدة البيانات المحلية'}.`
+              : overview.config_storage === 'supabase'
+                ? 'كل تعديلات الكريسماس تُحفظ في سوبابيز عند الضغط على زر الحفظ.'
+                : 'الإعدادات محفوظة محلياً فقط في هذا التشغيل، وليست محفوظة في سوبابيز.'}
+        </div>
+        <button
+          type="button"
+          onClick={handleSaveAll}
+          disabled={!hasUnsavedChanges || saving}
+          className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-extrabold flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <Save className="w-4 h-4" />
+          {saving ? 'جاري الحفظ...' : 'حفظ كل التعديلات'}
+        </button>
+      </div>
+
       {msg.text && (
         <div className={`p-3 rounded-xl text-sm font-bold border ${
           msg.type === 'error' ? 'bg-red-50 text-red-700 border-red-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
@@ -185,10 +267,10 @@ export default function ChristmasAdminPanel({ onChristmasUpdated }) {
       )}
 
       {/* Warning if active questions < 7 */}
-      {overview.active_questions_count < 7 && (
+      {activeQuestionCount < 7 && (
         <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-sm font-bold flex items-center gap-2">
           <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
-          <span>تحذير: عدد الأسئلة النشطة حالياً ({overview.active_questions_count}) أقل من ٧ أسئلة!</span>
+          <span>تحذير: عدد الأسئلة النشطة حالياً ({activeQuestionCount}) أقل من ٧ أسئلة!</span>
         </div>
       )}
 
@@ -319,7 +401,7 @@ export default function ChristmasAdminPanel({ onChristmasUpdated }) {
           </div>
           <div className="flex gap-2">
             <button type="submit" className="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold flex items-center gap-1 cursor-pointer">
-              <Save className="w-4 h-4" /> حفظ
+              <Save className="w-4 h-4" /> اعتماد التعديل
             </button>
             <button type="button" onClick={() => setEditingDay(null)} className="px-4 py-2 rounded-xl bg-stone-200 text-stone-700 text-xs font-bold cursor-pointer">
               إلغاء
@@ -334,12 +416,18 @@ export default function ChristmasAdminPanel({ onChristmasUpdated }) {
         <div className="flex flex-wrap items-center gap-3">
           <label className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer">
             <Upload className="w-4 h-4" />
-            رفع ملف صوتي
+            {soundDraft?.action === 'upload' ? 'تغيير الملف الصوتي المحدد' : 'اختيار ملف صوتي'}
             <input type="file" accept=".mp3,.ogg,audio/mpeg,audio/ogg" onChange={handleSoundUpload} className="hidden" />
           </label>
-          {overview.sound_url && (
+          {soundDraft?.action === 'upload' && (
+            <span className="text-xs font-bold text-amber-800">ملف جديد جاهز للحفظ</span>
+          )}
+          {soundDraft?.action === 'delete' && (
+            <span className="text-xs font-bold text-red-700">سيُحذف الصوت عند الحفظ</span>
+          )}
+          {overview.sound_url && soundDraft?.action !== 'delete' && (
             <>
-              <audio src={overview.sound_url} controls className="h-9" />
+              {soundDraft?.action !== 'upload' && <audio src={overview.sound_url} controls className="h-9" />}
               <button
                 type="button"
                 onClick={handleDeleteSound}
@@ -356,7 +444,7 @@ export default function ChristmasAdminPanel({ onChristmasUpdated }) {
       <div className="p-4 rounded-2xl border border-stone-200 bg-white space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h4 className="font-extrabold text-stone-800 text-sm">
-            بنك أسئلة الكريسماس ({overview.active_questions_count} سؤال نشط)
+            بنك أسئلة الكريسماس ({activeQuestionCount} سؤال نشط)
           </h4>
           <select
             value={filterDay}

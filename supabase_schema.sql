@@ -172,6 +172,14 @@ VALUES
 (3, 'من هو رئيس اليهود الذي جاء إلى يسوع ليلاً؟', '["قيافا", "حنانيا", "نيقوديموس", "غمالائيل"]'::jsonb, 2, 'يوحنا ٣: ١ - كَانَ إِنْسَانٌ مِنَ الْفَرِّيسِيِّينَ اسْمُهُ نِيقُودِيمُوسُ', 10),
 (3, '«لأَنَّهُ هكَذَا أَحَبَّ اللهُ الْعَالَمَ حَتَّى بَذَلَ...»؟', '["ملاكه الشديد", "ابْنَهُ الْوَحِيدَ", "أنبياءه ورسله", "خيرات الأرض"]'::jsonb, 1, 'يوحنا ٣: ١٦ - حَتَّى بَذَلَ ابْنَهُ الْوَحِيدَ لِكَيْ لاَ يَهْلِكَ كُلُّ مَنْ يُؤْمِنُ بِهِ', 10);\n\n-- Private application settings; access is limited to the server service role.\nCREATE TABLE IF NOT EXISTS app_settings (\n  setting_key TEXT PRIMARY KEY,\n  setting_value TEXT\n);\nALTER TABLE app_settings ENABLE ROW LEVEL SECURITY;\n
 
+-- Christmas admin configuration is private and is accessed through the server.
+CREATE TABLE IF NOT EXISTS public.christmas_admin_config (
+  id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  config_json JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE public.christmas_admin_config ENABLE ROW LEVEL SECURITY;
+
 -- Per-exam open and close windows; managed through the authenticated admin API.
 CREATE TABLE IF NOT EXISTS public.quiz_exam_periods (
   chapter_id INT PRIMARY KEY REFERENCES public.chapters(id) ON DELETE CASCADE,

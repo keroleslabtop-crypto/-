@@ -1,9 +1,12 @@
 const express = require('express');
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
-const UPLOAD_DIR = path.join(__dirname, 'uploads', 'christmas');
+const UPLOAD_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'christmas-uploads')
+  : path.join(__dirname, 'uploads', 'christmas');
 const MAX_SOUND_BYTES = 3 * 1024 * 1024; // 3MB
 
 function ensureUploadDir() {

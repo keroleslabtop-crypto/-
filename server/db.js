@@ -148,6 +148,23 @@ function initSchema() {
       details_json TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS christmas_wheel_results (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      day_number INTEGER NOT NULL CHECK (day_number BETWEEN 1 AND 7),
+      wheel_slot INTEGER NOT NULL CHECK (wheel_slot BETWEEN 0 AND 6),
+      reward_type TEXT NOT NULL,
+      reward_message TEXT NOT NULL,
+      bonus_amount INTEGER NOT NULL DEFAULT 0,
+      unlock_day_number INTEGER CHECK (unlock_day_number BETWEEN 1 AND 7),
+      recharge_amount INTEGER NOT NULL DEFAULT 0,
+      bonus_claimed INTEGER NOT NULL DEFAULT 0,
+      unlock_used INTEGER NOT NULL DEFAULT 0,
+      assigned_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (user_id, day_number),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
   `);
 
   // Safe migration for existing databases: ensure day_number & questions_data_json exist

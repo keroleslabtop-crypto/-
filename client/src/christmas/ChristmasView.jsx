@@ -456,14 +456,25 @@ export default function ChristmasView({ onExit, onScoreUpdated }) {
           /* STATES: assigned, in_progress, finished -> Verses -> Video -> Quiz */
           <div className="space-y-6">
             {/* Santa immediate reveal banner only right after spinning */}
-            {justSpun && dayData.status === 'assigned' && (
+            {dayData.wheel_reward?.reward_message && dayData.status === 'assigned' && (
               <div className="bg-gradient-to-r from-red-700 to-emerald-800 text-white rounded-3xl p-5 shadow-lg flex items-center gap-4 border border-amber-300/50">
                 <div className="text-4xl shrink-0">🎅</div>
                 <div>
-                  <h3 className="text-lg font-extrabold">بابا نويل جاب لك السؤال ده!</h3>
-                  <p className="text-xs sm:text-sm text-amber-100 mt-0.5">
-                    اقرأ الآيات وشاهد الفيديو براحتك، وبعدها افتح علبة الهدية بالضغط على «ابدأ الاختبار».
-                  </p>
+                  {dayData.wheel_reward?.reward_message ? (
+                    <>
+                      <h3 className="text-lg font-extrabold whitespace-pre-line">{dayData.wheel_reward.reward_message}</h3>
+                      <p className="text-xs sm:text-sm text-amber-100 mt-2">
+                        لقد حفظت نتيجة العجلة، ويمكنك أخذ لقطة شاشة منها.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <h3 className="text-lg font-extrabold">بابا نويل جاب لك السؤال ده!</h3>
+                      <p className="text-xs sm:text-sm text-amber-100 mt-0.5">
+                        اقرأ الآيات وشاهد الفيديو براحتك، وبعدها افتح علبة الهدية بالضغط على «ابدأ الاختبار».
+                      </p>
+                    </>
+                  )}
                 </div>
               </div>
             )}

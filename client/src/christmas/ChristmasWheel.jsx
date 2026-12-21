@@ -103,7 +103,7 @@ export default function ChristmasWheel({ onSpinRequest, onSpinComplete }) {
           عجلة هدايا الكريسماس
         </span>
         <h3 className="text-2xl font-extrabold text-stone-900">لف العجلة عشان تفتح هدية النهاردة!</h3>
-        <p className="text-sm text-stone-600">اضغط على الزرار، وبابا نويل هيجيب لك سؤالك مع الآيات والفيديو.</p>
+        <p className="text-sm text-stone-600">اضغط على الزرار، وبابا نويل يختار لك هدية من الأرقام السبعة ويحفظها لك.</p>
       </div>
 
       {/* Wheel Container */}

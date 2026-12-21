@@ -172,6 +172,23 @@ VALUES
 (3, 'من هو رئيس اليهود الذي جاء إلى يسوع ليلاً؟', '["قيافا", "حنانيا", "نيقوديموس", "غمالائيل"]'::jsonb, 2, 'يوحنا ٣: ١ - كَانَ إِنْسَانٌ مِنَ الْفَرِّيسِيِّينَ اسْمُهُ نِيقُودِيمُوسُ', 10),
 (3, '«لأَنَّهُ هكَذَا أَحَبَّ اللهُ الْعَالَمَ حَتَّى بَذَلَ...»؟', '["ملاكه الشديد", "ابْنَهُ الْوَحِيدَ", "أنبياءه ورسله", "خيرات الأرض"]'::jsonb, 1, 'يوحنا ٣: ١٦ - حَتَّى بَذَلَ ابْنَهُ الْوَحِيدَ لِكَيْ لاَ يَهْلِكَ كُلُّ مَنْ يُؤْمِنُ بِهِ', 10);\n\n-- Private application settings; access is limited to the server service role.\nCREATE TABLE IF NOT EXISTS app_settings (\n  setting_key TEXT PRIMARY KEY,\n  setting_value TEXT\n);\nALTER TABLE app_settings ENABLE ROW LEVEL SECURITY;\n
 
+CREATE TABLE IF NOT EXISTS public.christmas_wheel_results (
+  id BIGSERIAL PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  day_number INT NOT NULL CHECK (day_number BETWEEN 1 AND 7),
+  wheel_slot INT NOT NULL CHECK (wheel_slot BETWEEN 0 AND 6),
+  reward_type TEXT NOT NULL,
+  reward_message TEXT NOT NULL,
+  bonus_amount INT NOT NULL DEFAULT 0,
+  unlock_day_number INT CHECK (unlock_day_number BETWEEN 1 AND 7),
+  recharge_amount INT NOT NULL DEFAULT 0,
+  bonus_claimed BOOLEAN NOT NULL DEFAULT FALSE,
+  unlock_used BOOLEAN NOT NULL DEFAULT FALSE,
+  assigned_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, day_number)
+);
+ALTER TABLE public.christmas_wheel_results ENABLE ROW LEVEL SECURITY;\n
+
 -- Christmas admin configuration is private and is accessed through the server.
 CREATE TABLE IF NOT EXISTS public.christmas_admin_config (
   id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),

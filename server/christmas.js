@@ -989,7 +989,6 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
           }
           reward.unlock_day_number = unlockDayNumber;
         }
-        const wheelResult = { wheel_slot: wheelSlot, ...reward };
         const questionsDataJson = JSON.stringify({
           question_ids: chosenIds,
           wheel_slot: wheelSlot,
@@ -1000,7 +999,7 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
           db.prepare(`
             INSERT INTO christmas_user_questions (user_id, day_number, question_id, wheel_slot, status, questions_data_json, assigned_at)
             VALUES (?, ?, ?, ?, 'assigned', ?, CURRENT_TIMESTAMP)
-          `).run(localUserId, dayNumber, chosenIds[0], wheelSlot, saveResultPayload);
+          `).run(localUserId, dayNumber, chosenIds[0], wheelSlot, questionsDataJson);
         } catch (insertErr) {
           // Concurrent double-click / two tabs fallback
           const concurrent = db.prepare('SELECT * FROM christmas_user_questions WHERE user_id = ? AND day_number = ?').get(localUserId, dayNumber);

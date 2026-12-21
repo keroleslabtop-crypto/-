@@ -131,12 +131,12 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
     `).get(localUserId, dayNumber) || null;
   }
 
-  async function getSupabaseWheelResult(localUserId, dayNumber) {
+  async function getSupabaseWheelResult(userId, dayNumber, localUserId = userId) {
     if (!supabase) return getLocalWheelResult(localUserId, dayNumber);
     const { data, error } = await supabase
       .from('christmas_wheel_results')
       .select('*')
-      .eq('user_id', localUserId)
+      .eq('user_id', userId)
       .eq('day_number', dayNumber)
       .maybeSingle();
     if (error) {
@@ -183,10 +183,10 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
     );
   }
 
-  async function saveSupabaseWheelResult(localUserId, dayNumber, result) {
+  async function saveSupabaseWheelResult(userId, dayNumber, result) {
     if (!supabase) return;
     const { error } = await supabase.from('christmas_wheel_results').upsert({
-      user_id: localUserId,
+      user_id: userId,
       day_number: dayNumber,
       wheel_slot: result.wheel_slot,
       reward_type: result.reward_type,
@@ -198,12 +198,12 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
     if (error && error.code !== 'PGRST205') throw error;
   }
 
-  async function isWheelUnlockActive(localUserId, dayNumber) {
+  async function isWheelUnlockActive(userId, dayNumber, localUserId = userId) {
     if (supabase) {
       const { data, error } = await supabase
         .from('christmas_wheel_results')
         .select('id')
-        .eq('user_id', localUserId)
+        .eq('user_id', userId)
         .eq('unlock_day_number', dayNumber)
         .eq('unlock_used', false)
         .maybeSingle();
@@ -710,7 +710,7 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
       } catch {}
     }
     if (!wheelReward) {
-      wheelReward = await getSupabaseWheelResult(localUserId, dayNumber);
+      wheelReward = await getSupabaseWheelResult(req.user.id, dayNumber, localUserId);
     }
 
     const unlockedByWheel = await (async () => {
@@ -903,7 +903,7 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
     if (!checkRateLimit(localUserId, 'spin')) {
       return res.status(429).json({ error: 'محاولات كثيرة جداً، انتظر دقيقة ثم حاول مجدداً' });
     }
-    const wheelUnlocked = await isWheelUnlockActive(localUserId, dayNumber);
+    const wheelUnlocked = await isWheelUnlockActive(req.user.id, dayNumber, localUserId);
 
     try {
       const result = db.transaction(() => {
@@ -1032,7 +1032,7 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
         wheel_slot: result.wheel_slot,
         ...(result.wheel_reward || {})
       });
-      await saveSupabaseWheelResult(localUserId, dayNumber, {
+      await saveSupabaseWheelResult(req.user.id, dayNumber, {
         wheel_slot: result.wheel_slot,
         ...(result.wheel_reward || {})
       });
@@ -1057,7 +1057,7 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
     if (!checkRateLimit(localUserId, 'start')) {
       return res.status(429).json({ error: 'محاولات كثيرة جداً، انتظر دقيقة ثم حاول مجدداً' });
     }
-    const wheelUnlocked = await isWheelUnlockActive(localUserId, dayNumber);
+    const wheelUnlocked = await isWheelUnlockActive(req.user.id, dayNumber, localUserId);
 
     try {
       const result = db.transaction(() => {
@@ -1183,7 +1183,7 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
     if (!checkRateLimit(localUserId, 'finish')) {
       return res.status(429).json({ error: 'محاولات كثيرة جداً، انتظر دقيقة ثم حاول مجدداً' });
     }
-    const wheelUnlocked = await isWheelUnlockActive(localUserId, dayNumber);
+    const wheelUnlocked = await isWheelUnlockActive(req.user.id, dayNumber, localUserId);
 
     try {
       const outcome = db.transaction(() => {

@@ -59,7 +59,10 @@ export default function ChristmasWheel({ onSpinRequest, onSpinComplete }) {
     try {
       // Server decides wheel_slot first
       const data = await onSpinRequest();
-      const slot = Number(data.wheel_slot ?? 0);
+      const slot = Number(data?.wheel_slot);
+      if (!Number.isInteger(slot) || slot < 0 || slot >= SEGMENTS.length) {
+        throw new Error('السيرفر لم يُرجع نتيجة صحيحة للعجلة. حاول مرة أخرى.');
+      }
 
       const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (reducedMotion) {

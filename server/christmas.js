@@ -139,10 +139,7 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
       .eq('user_id', userId)
       .eq('day_number', dayNumber)
       .maybeSingle();
-    if (error) {
-      if (error.code === 'PGRST205') return getLocalWheelResult(localUserId, dayNumber);
-      throw error;
-    }
+    if (error) throw error;
     return data ? {
       user_id: data.user_id,
       day_number: data.day_number,
@@ -153,8 +150,9 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
       unlock_day_number: data.unlock_day_number,
       recharge_amount: data.recharge_amount,
       bonus_claimed: Boolean(data.bonus_claimed),
-      unlock_used: Boolean(data.unlock_used)
-    } : getLocalWheelResult(localUserId, dayNumber);
+      unlock_used: Boolean(data.unlock_used),
+      question_ids: Array.isArray(data.question_ids) ? data.question_ids : []
+    } : null;
   }
 
   function saveLocalWheelResult(localUserId, dayNumber, result) {
@@ -184,8 +182,8 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
   }
 
   async function saveSupabaseWheelResult(userId, dayNumber, result) {
-    if (!supabase) return;
-    const { error } = await supabase.from('christmas_wheel_results').upsert({
+    if (!supabase) return null;
+    const payload = {
       user_id: userId,
       day_number: dayNumber,
       wheel_slot: result.wheel_slot,
@@ -193,9 +191,74 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
       reward_message: result.reward_message,
       bonus_amount: result.bonus_amount || 0,
       unlock_day_number: result.unlock_day_number || null,
+      recharge_amount: result.recharge_amount || 0,
+      question_ids: result.question_ids || []
+    };
+    let { error } = await supabase.from('christmas_wheel_results').upsert(
+      payload,
+      { onConflict: 'user_id,day_number', ignoreDuplicates: true }
+    );
+    if (error && ['PGRST204', '42703'].includes(error.code) && /question_ids/i.test(error.message || '')) {
+      const { question_ids, ...legacyPayload } = payload;
+      ({ error } = await supabase.from('christmas_wheel_results').upsert(
+        legacyPayload,
+        { onConflict: 'user_id,day_number', ignoreDuplicates: true }
+      ));
+    }
+    if (error) throw error;
+    return getSupabaseWheelResult(userId, dayNumber);
+  }
+
+  function ensureLocalQuestionForWheelResult(localUserId, dayNumber, result) {
+    const existing = db.prepare(`
+      SELECT * FROM christmas_user_questions WHERE user_id = ? AND day_number = ?
+    `).get(localUserId, dayNumber);
+    if (existing) return existing;
+
+    let questionIds = Array.isArray(result.question_ids) ? result.question_ids : [];
+    questionIds = questionIds.filter(id => db.prepare(
+      'SELECT 1 FROM christmas_questions WHERE id = ? AND is_active = 1'
+    ).get(id));
+
+    if (questionIds.length === 0) {
+      questionIds = db.prepare(`
+        SELECT id FROM christmas_questions
+        WHERE is_active = 1 AND day_number = ?
+        ORDER BY id ASC
+      `).all(dayNumber).map(question => question.id);
+    }
+
+    if (questionIds.length === 0) {
+      questionIds = db.prepare(`
+        SELECT id FROM christmas_questions
+        WHERE is_active = 1 AND day_number IS NULL
+          AND id NOT IN (SELECT question_id FROM christmas_user_questions WHERE user_id = ?)
+        ORDER BY id ASC
+      `).all(localUserId).map(question => question.id);
+    }
+
+    if (questionIds.length === 0) return null;
+
+    const questionData = {
+      question_ids: questionIds,
+      wheel_slot: result.wheel_slot,
+      reward_type: result.reward_type,
+      reward_message: result.reward_message,
+      bonus_amount: result.bonus_amount || 0,
+      unlock_day_number: result.unlock_day_number || null,
       recharge_amount: result.recharge_amount || 0
-    }, { onConflict: 'user_id,day_number' });
-    if (error && error.code !== 'PGRST205') throw error;
+    };
+    db.prepare(`
+      INSERT OR IGNORE INTO christmas_user_questions (
+        user_id, day_number, question_id, wheel_slot, status, questions_data_json, assigned_at
+      ) VALUES (?, ?, ?, ?, 'assigned', ?, CURRENT_TIMESTAMP)
+    `).run(localUserId, dayNumber, questionIds[0], result.wheel_slot, JSON.stringify(questionData));
+
+    const restored = db.prepare(`
+      SELECT * FROM christmas_user_questions WHERE user_id = ? AND day_number = ?
+    `).get(localUserId, dayNumber);
+    if (restored) saveLocalWheelResult(localUserId, dayNumber, result);
+    return restored || null;
   }
 
   async function isWheelUnlockActive(userId, dayNumber, localUserId = userId) {
@@ -631,6 +694,20 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
       ORDER BY d.day_number ASC
     `).all();
 
+    if (supabase) {
+      const { data, error } = await supabase
+        .from('christmas_wheel_results')
+        .select('*')
+        .eq('user_id', req.user.id);
+      if (error) throw error;
+      for (const result of data || []) {
+        ensureLocalQuestionForWheelResult(localUserId, result.day_number, {
+          ...result,
+          question_ids: Array.isArray(result.question_ids) ? result.question_ids : []
+        });
+      }
+    }
+
     const userRows = db.prepare(`
       SELECT day_number, status, is_correct, points_awarded
       FROM christmas_user_questions
@@ -643,7 +720,7 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
       const { data } = await supabase
         .from('christmas_wheel_results')
         .select('unlock_day_number')
-        .eq('user_id', localUserId)
+        .eq('user_id', req.user.id)
         .eq('unlock_used', false)
         .not('unlock_day_number', 'is', null);
       unlockedDayNumbers = new Set((data || []).map(row => row.unlock_day_number).filter(Boolean));
@@ -712,6 +789,9 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
     if (!wheelReward) {
       wheelReward = await getSupabaseWheelResult(req.user.id, dayNumber, localUserId);
     }
+    if (wheelReward) {
+      ensureLocalQuestionForWheelResult(localUserId, dayNumber, wheelReward);
+    }
 
     const unlockedByWheel = await (async () => {
       if (!supabase) {
@@ -724,7 +804,7 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
       const { data } = await supabase
         .from('christmas_wheel_results')
         .select('unlock_day_number, unlock_used')
-        .eq('user_id', localUserId)
+        .eq('user_id', req.user.id)
         .eq('unlock_day_number', dayNumber)
         .eq('unlock_used', false)
         .maybeSingle();
@@ -906,6 +986,31 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
     const wheelUnlocked = await isWheelUnlockActive(req.user.id, dayNumber, localUserId);
 
     try {
+      const persistedWheelResult = await getSupabaseWheelResult(req.user.id, dayNumber, localUserId);
+      if (supabase && persistedWheelResult) {
+        const setting = db.prepare('SELECT is_open, answers_open FROM christmas_day_settings WHERE day_number = ?').get(dayNumber);
+        if (!setting || (!setting.is_open && !wheelUnlocked)) {
+          return res.status(403).json({ error: 'هذه الصفحة مقفولة حالياً' });
+        }
+        if (!setting.answers_open && !wheelUnlocked) {
+          return res.status(403).json({ error: 'الحل متوقف لهذا اليوم' });
+        }
+        const restored = ensureLocalQuestionForWheelResult(localUserId, dayNumber, persistedWheelResult);
+        res.json({
+          wheel_slot: persistedWheelResult.wheel_slot,
+          status: restored?.status || 'assigned',
+          already_spun: true,
+          wheel_reward: {
+            reward_type: persistedWheelResult.reward_type,
+            reward_message: persistedWheelResult.reward_message,
+            bonus_amount: persistedWheelResult.bonus_amount || 0,
+            unlock_day_number: persistedWheelResult.unlock_day_number || null,
+            recharge_amount: persistedWheelResult.recharge_amount || 0
+          }
+        });
+        return;
+      }
+
       const result = db.transaction(() => {
         const setting = db.prepare('SELECT is_open, answers_open FROM christmas_day_settings WHERE day_number = ?').get(dayNumber);
         if (!setting || (!setting.is_open && !wheelUnlocked)) {
@@ -935,7 +1040,8 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
               reward_message: existingReward.reward_message,
               bonus_amount: existingReward.bonus_amount || 0,
               unlock_day_number: existingReward.unlock_day_number || null,
-              recharge_amount: existingReward.recharge_amount || 0
+              recharge_amount: existingReward.recharge_amount || 0,
+              question_ids: existingData.question_ids || []
             } : null
           };
         }
@@ -1024,19 +1130,41 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
             bonus_amount: reward.bonus_amount || 0,
             unlock_day_number: unlockDayNumber,
             recharge_amount: reward.recharge_amount || 0
-          }
+          },
+          question_ids: chosenIds
         };
       })();
 
+      const assigned = db.prepare(`
+        SELECT questions_data_json FROM christmas_user_questions
+        WHERE user_id = ? AND day_number = ?
+      `).get(localUserId, dayNumber);
+      const assignedData = assigned?.questions_data_json ? JSON.parse(assigned.questions_data_json) : {};
       saveLocalWheelResult(localUserId, dayNumber, {
         wheel_slot: result.wheel_slot,
-        ...(result.wheel_reward || {})
+        ...(result.wheel_reward || {}),
+        question_ids: result.question_ids || assignedData.question_ids || []
       });
-      await saveSupabaseWheelResult(req.user.id, dayNumber, {
+      const savedWheelResult = await saveSupabaseWheelResult(req.user.id, dayNumber, {
         wheel_slot: result.wheel_slot,
-        ...(result.wheel_reward || {})
+        ...(result.wheel_reward || {}),
+        question_ids: result.question_ids || assignedData.question_ids || []
       });
-      res.json(result);
+      if (savedWheelResult) {
+        ensureLocalQuestionForWheelResult(localUserId, dayNumber, savedWheelResult);
+      }
+      const { question_ids, ...response } = result;
+      res.json(savedWheelResult ? {
+        ...response,
+        wheel_slot: savedWheelResult.wheel_slot,
+        wheel_reward: {
+          reward_type: savedWheelResult.reward_type,
+          reward_message: savedWheelResult.reward_message,
+          bonus_amount: savedWheelResult.bonus_amount || 0,
+          unlock_day_number: savedWheelResult.unlock_day_number || null,
+          recharge_amount: savedWheelResult.recharge_amount || 0
+        }
+      } : response);
     } catch (err) {
       console.error('Christmas spin error:', err);
       res.status(err.statusCode || 500).json({ error: err.message || 'حدث خطأ أثناء تدوير العجلة' });
@@ -1060,6 +1188,11 @@ function registerChristmasRoutes(app, { db, supabase, requireAuth, requireAdmin,
     const wheelUnlocked = await isWheelUnlockActive(req.user.id, dayNumber, localUserId);
 
     try {
+      const savedWheelResult = await getSupabaseWheelResult(req.user.id, dayNumber, localUserId);
+      if (savedWheelResult) {
+        ensureLocalQuestionForWheelResult(localUserId, dayNumber, savedWheelResult);
+      }
+
       const result = db.transaction(() => {
         const setting = db.prepare('SELECT is_open, answers_open FROM christmas_day_settings WHERE day_number = ?').get(dayNumber);
         if (!setting || (!setting.is_open && !wheelUnlocked)) {

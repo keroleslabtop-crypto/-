@@ -235,7 +235,7 @@ export default function ChristmasView({ onExit, onScoreUpdated }) {
   };
 
   const handleStartQuiz = async () => {
-    tryStartAudio();
+    if (!muted) startAudio();
     setStartingQuiz(true);
     setErrorMsg('');
     try {

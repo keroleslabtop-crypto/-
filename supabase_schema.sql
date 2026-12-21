@@ -184,6 +184,7 @@ CREATE TABLE IF NOT EXISTS public.christmas_wheel_results (
   recharge_amount INT NOT NULL DEFAULT 0,
   bonus_claimed BOOLEAN NOT NULL DEFAULT FALSE,
   unlock_used BOOLEAN NOT NULL DEFAULT FALSE,
+  question_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
   assigned_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (user_id, day_number)
 );

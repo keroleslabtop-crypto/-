@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS public.christmas_user_questions (
   id BIGSERIAL PRIMARY KEY,
   user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   day_number INT NOT NULL CHECK (day_number BETWEEN 1 AND 7),
-  question_id BIGINT NOT NULL REFERENCES public.christmas_questions(id),
+  question_id BIGINT NOT NULL,
   wheel_slot INT NOT NULL CHECK (wheel_slot BETWEEN 0 AND 6),
   status TEXT NOT NULL DEFAULT 'assigned' CHECK (status IN ('assigned', 'in_progress', 'finished')),
   options_order JSONB,

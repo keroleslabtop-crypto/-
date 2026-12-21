@@ -747,15 +747,19 @@ app.post('/api/chapters/:id/quiz/submit', requireAuth, async (req, res) => {
         .eq('user_id', req.user.id);
 
       const chaptersScore = (allUserAttempts || []).reduce((sum, a) => sum + (a.score || 0), 0);
-      const xmasRow = localUserId
-        ? db.prepare("SELECT COALESCE(SUM(points_awarded), 0) as xmas_score FROM christmas_user_questions WHERE user_id = ? AND status = 'finished'").get(localUserId)
-        : null;
-      const totalScore = chaptersScore + (xmasRow?.xmas_score || 0);
+      const { data: christmasResults, error: christmasResultsError } = await supabase
+        .from('christmas_user_questions')
+        .select('points_awarded')
+        .eq('user_id', req.user.id)
+        .eq('status', 'finished');
+      if (christmasResultsError) throw christmasResultsError;
+      const christmasScore = (christmasResults || []).reduce((sum, result) => sum + Number(result.points_awarded || 0), 0);
+      const totalScore = chaptersScore + christmasScore;
       const totalTime = (allUserAttempts || []).reduce((sum, a) => sum + (a.time_spent_seconds || 0), 0);
       const completedCount = (allUserAttempts || []).length;
       const nextChapter = Math.min(21, chapterId + 1);
 
-      await supabase.from('user_progress').upsert({
+      const { error: progressError } = await supabase.from('user_progress').upsert({
         user_id: req.user.id,
         last_chapter_id: nextChapter,
         total_score: totalScore,
@@ -763,6 +767,7 @@ app.post('/api/chapters/:id/quiz/submit', requireAuth, async (req, res) => {
         completed_chapters_count: completedCount,
         updated_at: new Date().toISOString()
       });
+      if (progressError) throw progressError;
     }
 
     // Also mirror to local SQLite for backup
